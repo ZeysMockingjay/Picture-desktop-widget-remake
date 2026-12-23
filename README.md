@@ -1,6 +1,6 @@
 # Picture Desktop Widget Remake
 
-Version V33
+Version V34
 
 A simple GNOME Shell extension that displays random images from a chosen folder directly on the desktop as customizable widgets.
 
