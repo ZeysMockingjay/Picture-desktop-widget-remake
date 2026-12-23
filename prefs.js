@@ -5,6 +5,7 @@ import Gtk from 'gi://Gtk';
 import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Cairo from 'cairo';
 
 import { ExtensionPreferences, gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
@@ -773,7 +774,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             wrap: true,
         });
 
-        const actions = new Gtk.Box({
+        const supportActions = new Gtk.Box({
             orientation: Gtk.Orientation.HORIZONTAL,
             spacing: SPACING_XS,
             halign: Gtk.Align.END,
@@ -787,6 +788,23 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             this._openExternalUrl('https://buymeacoffee.com/MaximilianRosenbaum');
         });
 
+        const debugSupportButton = this._createActionButton(
+            _('Debug Support'),
+            'emblem-favorite-symbolic',
+            'image-frame-action-button'
+        );
+        debugSupportButton.connect('clicked', () => {
+            this._showSupportPreview(window);
+        });
+
+        supportActions.append(buyMeACoffeeButton);
+        supportActions.append(debugSupportButton);
+
+        const actions = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            spacing: SPACING_XS,
+            halign: Gtk.Align.END,
+        });
         const detailsButton = this._createActionButton(
             _('Details'),
             'dialog-information-symbolic',
@@ -806,15 +824,134 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             this._showDeveloperOutput(window);
         });
 
-        actions.append(buyMeACoffeeButton);
         actions.append(detailsButton);
         actions.append(developerOutputButton);
         content.append(title);
         content.append(subtitle);
         content.append(credits);
+        content.append(supportActions);
         content.append(actions);
         dialog.set_child(content);
         dialog.present();
+    }
+
+    // Show a large interactive heart prototype before integrating it into the support link.
+    _showSupportPreview(window) {
+        const preview = new Gtk.Window({
+            title: _('Support Button Preview (20x)'),
+            transient_for: window,
+            modal: true,
+            resizable: false,
+            default_width: 320,
+            default_height: 340,
+        });
+        const content = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: SPACING_SM,
+            margin_top: SPACING_MD,
+            margin_bottom: SPACING_MD,
+            margin_start: SPACING_MD,
+            margin_end: SPACING_MD,
+            halign: Gtk.Align.CENTER,
+        });
+        const drawingArea = new Gtk.DrawingArea({
+            content_width: 240,
+            content_height: 240,
+            halign: Gtk.Align.CENTER,
+        });
+        let pointerX = 120;
+        let pointerY = 120;
+
+        drawingArea.set_draw_func((_area, cr, width, height) => {
+            const size = Math.min(200, width - 12, height - 12);
+            const left = (width - size) / 2;
+            const top = (height - size) / 2;
+            const appendHeartPath = () => {
+                cr.newPath();
+                const x = left;
+                const y = top;
+                const heartSize = size;
+                const centerX = x + heartSize * 0.5;
+                const lobeCenterY = y + heartSize * 0.25;
+                const lobeRadius = heartSize * 0.25;
+                const tipY = y + heartSize * 0.88;
+                const leftCenterX = x + heartSize * 0.25;
+                const rightCenterX = x + heartSize * 0.75;
+                const dx = centerX - leftCenterX;
+                const dy = tipY - lobeCenterY;
+                const distanceSquared = dx * dx + dy * dy;
+                const tangentScale = lobeRadius ** 2 / distanceSquared;
+                const perpendicularScale = lobeRadius *
+                    Math.sqrt(distanceSquared - lobeRadius ** 2) / distanceSquared;
+                const leftTangentX = leftCenterX +
+                    tangentScale * dx - perpendicularScale * dy;
+                const leftTangentY = lobeCenterY +
+                    tangentScale * dy + perpendicularScale * dx;
+                const rightTangentX = 2 * centerX - leftTangentX;
+                const tangentAngle = Math.atan2(
+                    leftTangentY - lobeCenterY,
+                    leftTangentX - leftCenterX
+                );
+                const rightTangentAngle = Math.atan2(
+                    leftTangentY - lobeCenterY,
+                    rightTangentX - rightCenterX
+                );
+
+                cr.moveTo(centerX, lobeCenterY);
+                cr.arcNegative(
+                    leftCenterX, lobeCenterY,
+                    lobeRadius, 0, tangentAngle - 2 * Math.PI
+                );
+                cr.lineTo(centerX, tipY);
+                cr.lineTo(rightTangentX, leftTangentY);
+                cr.arcNegative(
+                    rightCenterX, lobeCenterY,
+                    lobeRadius, rightTangentAngle, -Math.PI
+                );
+                cr.closePath();
+            };
+
+            appendHeartPath();
+            const highlight = new Cairo.RadialGradient(
+                pointerX, pointerY, 0,
+                pointerX, pointerY, size * 0.78
+            );
+            highlight.addColorStopRGBA(0, 1, 0.95, 0.98, 1);
+            highlight.addColorStopRGBA(0.15, 1, 0.1, 0.42, 1);
+            highlight.addColorStopRGBA(0.45, 0.96, 0.02, 0.28, 1);
+            highlight.addColorStopRGBA(0.75, 0.57, 0, 0.16, 1);
+            highlight.addColorStopRGBA(1, 0.17, 0, 0.05, 1);
+            cr.setLineWidth(10);
+            cr.setLineJoin(Cairo.LineJoin.ROUND);
+            cr.setSource(highlight);
+            cr.stroke();
+
+            appendHeartPath();
+            cr.setSourceRGBA(0.58, 0, 0.16, 1);
+            cr.fill();
+        });
+
+        const motionController = new Gtk.EventControllerMotion();
+        motionController.connect('motion', (_controller, x, y) => {
+            pointerX = x;
+            pointerY = y;
+            drawingArea.queue_draw();
+        });
+        drawingArea.add_controller(motionController);
+
+        const supportLabel = new Gtk.Label({ label: _('Support') });
+        supportLabel.add_css_class('title-1');
+        const instructions = new Gtk.Label({
+            label: _('Move the pointer over the heart to move its rim light.'),
+            wrap: true,
+            justify: Gtk.Justification.CENTER,
+        });
+        instructions.add_css_class('dim-label');
+        content.append(drawingArea);
+        content.append(supportLabel);
+        content.append(instructions);
+        preview.set_child(content);
+        preview.present();
     }
 
     // Show the usage summary and supported image formats.
