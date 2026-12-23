@@ -16,6 +16,7 @@ const SPACING_SM = 12;
 const SPACING_MD = 18;
 
 export default class PictureDesktopWidgetPreferences extends ExtensionPreferences {
+    // Create a consistent icon-and-label button for preference actions.
     _createActionButton(label, iconName, cssClass = '') {
         const button = new Gtk.Button();
         const content = new Gtk.Box({
@@ -42,6 +43,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         return button;
     }
 
+    // Build the frame dashboard, settings page, and their signal handlers.
     fillPreferencesWindow(window) {
         this.settings = this.getSettings();
         this._developerErrors = [];
@@ -62,6 +64,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         this._profileSaveTimeoutId = 0;
         this._frameTileStyleProvider = null;
 
+        // Add the shared page header and top-level container.
         const page = new Adw.PreferencesPage();
         page.set_title(_('Image Frames'));
         page.set_name(_('Image Frames'));
@@ -130,6 +133,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
 
         window.add(page);
 
+        // The dashboard presents one tile for each saved frame.
         const dashboardBox = new Gtk.Box({
             orientation: Gtk.Orientation.VERTICAL,
             spacing: 12,
@@ -153,6 +157,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         dashboardBox.append(dashboardScroll);
         this._frameStack.add_named(dashboardBox, 'dashboard');
 
+        // The settings panel edits the currently selected frame.
         const settingsBox = new Gtk.Box({
             orientation: Gtk.Orientation.VERTICAL,
             spacing: SPACING_SM,
@@ -214,6 +219,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         });
         settingsScroll.set_child(settingsContent);
 
+        // Keep frame identity and visibility controls together.
         const frameGroup = new Adw.PreferencesGroup();
         frameGroup.set_title(_('Image Frame Details'));
         frameGroup.set_description(
@@ -281,6 +287,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             dialog.present();
         });
 
+        // Group image source, sizing, layout, and refresh controls.
         const imageGroup = new Adw.PreferencesGroup();
         imageGroup.set_title(_('Image Source'));
         imageGroup.set_description(
@@ -357,6 +364,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         });
         imageGroup.add(this._currentInfoRow);
 
+        // Separate destructive actions from the editable frame settings.
         const actionsGroup = new Adw.PreferencesGroup();
         actionsGroup.set_title(_('Actions'));
         actionsGroup.set_description(
@@ -403,6 +411,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
     // Profile helpers
     // -----------------------------------------------------------------------
 
+    // Merge saved values with defaults while retaining any supplied runtime state.
     _normalizeProfile(profile = {}, fallback = {}) {
         return {
             ...fallback,
@@ -452,6 +461,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         };
     }
 
+    // Normalize stored profiles and remove untouched legacy placeholders.
     _normalizeProfiles(profiles) {
         if (!Array.isArray(profiles)) return [];
         return profiles
@@ -459,6 +469,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             .filter(profile => !this._isLegacyPlaceholderProfile(profile));
     }
 
+    // Identify empty defaults left behind by earlier profile formats.
     _isLegacyPlaceholderProfile(profile) {
         if (!profile) return false;
         const legacyNames = new Set([
@@ -481,6 +492,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         return legacyNames.has(profile.name) && !hasMeaningfulData;
     }
 
+    // Read saved profiles and report malformed settings in developer output.
     _loadProfiles() {
         try {
             const raw = this.settings.get_string('widget-profiles');
@@ -493,6 +505,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         return [];
     }
 
+    // Persist user-editable settings without transient image/cache state.
     _saveProfiles() {
         const toSave = this._normalizeProfiles(this._profiles.map(profile => {
             const {
@@ -510,6 +523,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             this.settings.set_string('widget-profiles', serializedProfiles);
     }
 
+    // Make a new frame with a unique display name and offset position.
     _createProfile() {
         const offset = this._profiles.length * 40;
         return this._normalizeProfile({
@@ -532,11 +546,13 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         });
     }
 
+    // Return the selected profile, falling back to the first one available.
     _getActiveProfile() {
         return this._profiles.find(p => p.id === this._activeProfileId) ||
                this._profiles[0];
     }
 
+    // Store the selected frame and refresh UI that depends on the selection.
     _setActiveFrame(frameId) {
         const profile = this._profiles.find(p => p.id === frameId);
         if (!profile) return;
@@ -547,6 +563,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         this._updateSettingRows();
     }
 
+    // Update the selected profile and invalidate cached images if its folder changes.
     _setActiveProfileValue(key, value) {
         const profile = this._getActiveProfile();
         if (!profile) return;
@@ -571,6 +588,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
     // UI sync helpers
     // -----------------------------------------------------------------------
 
+    // Populate every settings control from the currently selected profile.
     _updateSettingRows() {
         const profile = this._getActiveProfile();
         if (!profile) {
@@ -608,16 +626,19 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             this._deleteFrameButton.set_sensitive(this._profiles.length > 1);
     }
 
+    // Switch the preferences stack back to the frame overview.
     _showDashboard() {
         if (this._frameStack)
             this._frameStack.set_visible_child_name('dashboard');
     }
 
+    // Switch the preferences stack to the selected frame's controls.
     _showSettingsPage() {
         if (this._frameStack)
             this._frameStack.set_visible_child_name('settings');
     }
 
+    // Keep diagnostic messages available in the developer-output view.
     _recordDeveloperError(message) {
         if (message) {
             this._developerErrors.push(String(message));
@@ -625,6 +646,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         }
     }
 
+    // Assemble environment and error details into copyable support output.
     _getDeveloperOutput() {
         const profileCount = Array.isArray(this._profiles) ? this._profiles.length : 0;
         const activeProfile = this._getActiveProfile();
@@ -646,6 +668,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         ].join('\n');
     }
 
+    // Present support diagnostics in a read-only window with a copy action.
     _showDeveloperOutput(window) {
         const dialog = new Gtk.Window({
             title: _('Developer Output'),
@@ -704,6 +727,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         dialog.present();
     }
 
+    // Format the extension metadata version for display in the preferences UI.
     _getExtensionVersion() {
         const version = this.metadata?.version;
         if (version !== undefined && version !== null && version !== '')
@@ -711,6 +735,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         return _('Unknown');
     }
 
+    // Show project credits, version, links, and additional information actions.
     _showAboutDialog(window) {
         const dialog = new Gtk.Window({
             title: _('About'),
@@ -792,6 +817,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         dialog.present();
     }
 
+    // Show the usage summary and supported image formats.
     _showAboutDetails(window) {
         const dialog = new Gtk.Window({
             title: _('Details'),
@@ -837,6 +863,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         dialog.present();
     }
 
+    // Launch a link with the desktop's default handler and record failures.
     _openExternalUrl(url) {
         try {
             Gio.AppInfo.launch_default_for_uri(url, null);
@@ -845,6 +872,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         }
     }
 
+    // Keep the settings page heading in sync with the active frame.
     _syncActiveFrameHeaders(profile) {
         if (this._settingsHeaderTitle)
             this._settingsHeaderTitle.set_label(profile?.name || _('Image Frames'));
@@ -854,6 +882,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             );
     }
 
+    // Apply the selected style to only the active frame tile.
     _syncFrameTileSelection() {
         for (const [profileId, tile] of this._frameCards) {
             if (profileId === this._activeProfileId)
@@ -863,6 +892,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         }
     }
 
+    // Refresh labels and status on one dashboard tile after an edit.
     _updateFrameTile(profile) {
         const tile = this._frameCards.get(profile.id);
         if (!tile)
@@ -875,6 +905,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             tile._subtitleLabel.set_label(profile.id === this._activeProfileId ? _('Open its settings') : _('Tap to edit'));
     }
 
+    // Return the first unused sequential "Frame N" name.
     _getNextFrameName() {
         const usedNumbers = new Set();
         for (const profile of this._profiles) {
@@ -888,6 +919,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         return `Frame ${frameNumber}`;
     }
 
+    // Debounce profile writes while the user changes controls rapidly.
     _queueSaveProfiles() {
         if (!this.settings)
             return;
@@ -902,6 +934,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         });
     }
 
+    // Persist a pending edit immediately before the preferences window closes.
     _flushQueuedProfileSave() {
         if (this._profileSaveTimeoutId) {
             GLib.Source.remove(this._profileSaveTimeoutId);
@@ -910,6 +943,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         }
     }
 
+    // Rebuild dashboard tiles from profile state and restore selection.
     _refreshFrameDashboard() {
         if (!this._frameDashboardFlow)
             return;
@@ -1120,6 +1154,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         }
     }
 
+    // Remove the per-window CSS provider when the preferences close.
     _uninstallFrameTileStyles() {
         if (!this._frameTileStyleProvider)
             return;
@@ -1138,6 +1173,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
     // Widget factories (GNOME HIG compliant)
     // -----------------------------------------------------------------------
 
+    // Bind a numeric spin row to the supplied profile getter and setter.
     _createSpinRow(title, lower, upper, stepIncrement, pageIncrement,
                    getter, setter) {
         const row = new Adw.SpinRow({
@@ -1160,6 +1196,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         return row;
     }
 
+    // Bind a slider row to the supplied profile getter and setter.
     _createSliderRow(title, lower, upper, stepIncrement, pageIncrement,
                      getter, setter) {
         const digits = stepIncrement < 1
@@ -1197,6 +1234,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         return row;
     }
 
+    // Create a folder picker row that displays and updates the chosen path.
     _createFolderChooserRow(title, page, getter, setter) {
         const row = new Adw.ActionRow({
             title: title,

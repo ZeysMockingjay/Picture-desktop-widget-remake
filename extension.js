@@ -24,6 +24,7 @@ const MONITOR_DEBOUNCE_MS = 400;
 const SKIP_DOT_DIRS = true;
 const SUPPORTED_IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.svg'];
 
+// Check the compositor preference before starting image cross-fades.
 function isReducedMotionEnabled() {
     const reducedMotionEnum = St.ReducedMotion;
     if (!reducedMotionEnum || reducedMotionEnum.REDUCE === undefined)
@@ -35,6 +36,7 @@ function isReducedMotionEnabled() {
 }
 
 export default class PictureDesktopWidgetExtension extends Extension {
+    // Restore saved profiles and initialize their widgets, monitors, and timers.
     enable() {
         this.settings = this.getSettings();
         this._dirMonitors = new Map();
@@ -74,6 +76,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         );
     }
 
+    // Stop asynchronous work and release resources created during enable().
     disable() {
         this._reloadingProfiles = true;
 
@@ -158,6 +161,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._clearMonitorRefreshDebounce(profileId);
     }
 
+    // Disconnect its callbacks before cancelling the filesystem monitor.
     _disconnectAndCancelMonitor(monitor) {
         if (!monitor)
             return;
@@ -260,15 +264,18 @@ export default class PictureDesktopWidgetExtension extends Extension {
         return normalized;
     }
 
+    // Validate the stored collection and normalize each profile.
     _normalizeProfiles(profiles) {
         if (!Array.isArray(profiles)) return [];
         return profiles.map(p => this._normalizeProfile(p));
     }
 
+    // Rebuild the lookup map after the profile collection changes.
     _rebuildProfileIndex() {
         this._profileById = new Map(this._profiles.map(profile => [profile.id, profile]));
     }
 
+    // Cancel a pending refresh queued by a directory monitor.
     _clearMonitorRefreshDebounce(profileId) {
         const timeoutId = this._monitorDebounceTimeoutIds.get(profileId);
         if (timeoutId) {
@@ -277,6 +284,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         }
     }
 
+    // Coalesce bursts of filesystem events into one profile rescan.
     _queueMonitorRefresh(profileId) {
         if (!profileId || this._monitorDebounceTimeoutIds.has(profileId))
             return;
@@ -310,6 +318,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         return [];
     }
 
+    // Persist profile settings while leaving transient state in memory.
     _saveProfiles(profiles = this._profiles) {
         if (!this.settings) return;
         const toSave = this._normalizeProfiles(profiles.map(profile => {
@@ -390,6 +399,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._timeoutIds.set(id, timeoutId);
     }
 
+    // Apply current layout and visibility, then choose or scan for an image.
     _refreshProfile(profile, force = false) {
         const widget = this._widgetByProfileId.get(profile.id);
         if (!widget) return;
@@ -399,6 +409,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._selectRandomImage(profile, force);
     }
 
+    // Compute the widget dimensions and position from its profile settings.
     _applyWidgetLayout(widget, profile) {
         const aspectRatio = Math.max(0.25, profile.widgetAspectRatio || 1.0);
         const rawSize = Math.max(20, profile.widgetSize || 200);
@@ -468,6 +479,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._updateWidgetAppearance(widget, profile);
     }
 
+    // Scan in idle batches so large image folders do not block the shell.
     _startImageScan(profile, folderPath) {
         const previousJob = this._scanJobs.get(profile.id);
         if (previousJob?.folderPath === folderPath)
@@ -714,6 +726,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         }
     }
 
+    // Read the EXIF orientation tag directly from a JPEG file.
     _readJpegOrientation(path) {
         const file = Gio.File.new_for_path(path);
         const [, contents] = file.load_contents(null);
@@ -777,6 +790,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         return 1;
     }
 
+    // Apply the EXIF orientation transform to a decoded image.
     _transformImageOrientation(pixbuf, orientation) {
         switch (orientation) {
         case 2:
@@ -798,6 +812,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         }
     }
 
+    // Return a cached, orientation-corrected JPEG path when needed.
     _getDisplayImagePath(path) {
         if (!/\.jpe?g$/i.test(path))
             return path;
