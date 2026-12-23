@@ -24,6 +24,16 @@ const MONITOR_DEBOUNCE_MS = 400;
 const SKIP_DOT_DIRS = true;
 const SUPPORTED_IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.svg'];
 
+function isReducedMotionEnabled() {
+    const reducedMotionEnum = St.ReducedMotion;
+    if (!reducedMotionEnum || reducedMotionEnum.REDUCE === undefined)
+        return false;
+
+    const settings = St.Settings?.get?.();
+    return !!settings &&
+        settings.reducedMotion === reducedMotionEnum.REDUCE;
+}
+
 export default class PictureDesktopWidgetExtension extends Extension {
     enable() {
         this.settings = this.getSettings();
@@ -660,8 +670,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                 Math.max(0, profile.fadeDuration ?? 700),
                 Math.max(0, (profile.widgetTimeout || 60) * 500)
             );
-            const reducedMotion = St.Settings.get().reducedMotion ===
-                St.ReducedMotion.REDUCE;
+            const reducedMotion = isReducedMotionEnabled();
             const animate = !firstImage && fadeDuration > 0 && !reducedMotion;
 
             for (const layer of layers)
