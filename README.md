@@ -20,6 +20,7 @@ A GNOME Shell extension that places customizable image frames on your desktop. E
 - Cache folder indexes and frame-sized image renditions for faster subsequent loads.
 - Support JPEG, PNG, GIF, BMP, WebP, and SVG images.
 - Preview image folders in the preferences dashboard.
+- View the project logo, version, maintainer details, and links in the About dialog.
 
 ## Requirements
 

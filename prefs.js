@@ -123,6 +123,44 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         return button;
     }
 
+    _attachRimIconPointerAnimation(icon, state) {
+        icon.setPointerTarget = (x, y) => {
+            state.targetX = x;
+            state.targetY = y;
+            if (state.tickCallbackId)
+                return;
+
+            state.tickCallbackId = icon.add_tick_callback(
+                (_widget, frameClock) => {
+                    const frameTime = frameClock.get_frame_time();
+                    const elapsed = state.lastFrameTime > 0
+                        ? Math.min(
+                            (frameTime - state.lastFrameTime) / 1000000,
+                            0.05
+                        )
+                        : 0;
+                    state.lastFrameTime = frameTime;
+                    const progress = 1 - Math.exp(-elapsed / 0.09);
+                    state.x += (state.targetX - state.x) * progress;
+                    state.y += (state.targetY - state.y) * progress;
+
+                    if (Math.abs(state.targetX - state.x) < 0.1 &&
+                        Math.abs(state.targetY - state.y) < 0.1) {
+                        state.x = state.targetX;
+                        state.y = state.targetY;
+                        state.tickCallbackId = 0;
+                        state.lastFrameTime = 0;
+                        icon.queue_draw();
+                        return false;
+                    }
+
+                    icon.queue_draw();
+                    return true;
+                }
+            );
+        };
+    }
+
     // Draw the support heart at the compact size used by the action button.
     _createSupportHeartIcon() {
         const icon = new Gtk.DrawingArea({
@@ -133,12 +171,14 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             halign: Gtk.Align.CENTER,
             valign: Gtk.Align.CENTER,
         });
-        let pointerX = 8;
-        let pointerY = 8;
-        let targetPointerX = pointerX;
-        let targetPointerY = pointerY;
-        let pointerTickCallbackId = 0;
-        let lastFrameTime = 0;
+        const pointer = {
+            x: 8,
+            y: 8,
+            targetX: 8,
+            targetY: 8,
+            tickCallbackId: 0,
+            lastFrameTime: 0,
+        };
 
         icon.set_draw_func((_area, cr, width, height) => {
             const size = Math.min(width, height) * 0.84;
@@ -146,8 +186,8 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             const y = (height - size) / 2;
             const centerX = width / 2;
             const centerY = height / 2;
-            const directionX = pointerX - centerX;
-            const directionY = pointerY - centerY;
+            const directionX = pointer.x - centerX;
+            const directionY = pointer.y - centerY;
             const pointerDistance = Math.hypot(directionX, directionY);
             const unitX = pointerDistance > 0 ? directionX / pointerDistance : 0;
             const unitY = pointerDistance > 0 ? directionY / pointerDistance : 0;
@@ -171,8 +211,8 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             appendHeartPath(cr, x, y, size);
 
             const rimLight = new Cairo.RadialGradient(
-                pointerX, pointerY, 0,
-                pointerX, pointerY, size * 1.2
+                pointer.x, pointer.y, 0,
+                pointer.x, pointer.y, size * 1.2
             );
             rimLight.addColorStopRGBA(0.15, 1, 0.1, 0.42, 1);
             rimLight.addColorStopRGBA(0.45, 0.96, 0.02, 0.28, 1);
@@ -195,38 +235,136 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             cr.fill();
         });
 
-        icon.setPointerTarget = (x, y) => {
-            targetPointerX = x;
-            targetPointerY = y;
-            if (pointerTickCallbackId)
-                return;
+        this._attachRimIconPointerAnimation(icon, pointer);
+        return icon;
+    }
 
-            pointerTickCallbackId = icon.add_tick_callback(
-                (_widget, frameClock) => {
-                    const frameTime = frameClock.get_frame_time();
-                    const elapsed = lastFrameTime > 0
-                        ? Math.min((frameTime - lastFrameTime) / 1000000, 0.05)
-                        : 0;
-                    lastFrameTime = frameTime;
-                    const progress = 1 - Math.exp(-elapsed / 0.09);
-                    pointerX += (targetPointerX - pointerX) * progress;
-                    pointerY += (targetPointerY - pointerY) * progress;
-
-                    if (Math.abs(targetPointerX - pointerX) < 0.1 &&
-                        Math.abs(targetPointerY - pointerY) < 0.1) {
-                        pointerX = targetPointerX;
-                        pointerY = targetPointerY;
-                        pointerTickCallbackId = 0;
-                        lastFrameTime = 0;
-                        icon.queue_draw();
-                        return false;
-                    }
-
-                    icon.queue_draw();
-                    return true;
-                }
-            );
+    _createBugReportIcon() {
+        const icon = new Gtk.DrawingArea({
+            content_width: 16,
+            content_height: 16,
+            width_request: 16,
+            height_request: 16,
+            halign: Gtk.Align.CENTER,
+            valign: Gtk.Align.CENTER,
+        });
+        const pointer = {
+            x: 8,
+            y: 8,
+            targetX: 8,
+            targetY: 8,
+            tickCallbackId: 0,
+            lastFrameTime: 0,
         };
+
+        icon.set_draw_func((_area, cr, width, height) => {
+            const size = Math.min(width, height) * 0.84;
+            const centerX = width / 2;
+            const centerY = height / 2;
+            const directionX = pointer.x - centerX;
+            const directionY = pointer.y - centerY;
+            const pointerDistance = Math.hypot(directionX, directionY);
+            const unitX = pointerDistance > 0
+                ? directionX / pointerDistance
+                : 0;
+            const unitY = pointerDistance > 0
+                ? directionY / pointerDistance
+                : 0;
+            const horizontalEdgeDistance = unitX > 0
+                ? (width - centerX) / unitX
+                : unitX < 0
+                    ? centerX / -unitX
+                    : Infinity;
+            const verticalEdgeDistance = unitY > 0
+                ? (height - centerY) / unitY
+                : unitY < 0
+                    ? centerY / -unitY
+                    : Infinity;
+            const edgeDistance = Math.min(
+                horizontalEdgeDistance,
+                verticalEdgeDistance
+            );
+            const progress = Math.min(1, pointerDistance / edgeDistance);
+            const lightCenterX = centerX + unitX * size * 0.38 * progress;
+            const lightCenterY = centerY + unitY * size * 0.38 * progress;
+            const glow = new Cairo.RadialGradient(
+                pointer.x, pointer.y, 0,
+                pointer.x, pointer.y, size * 1.2 * 0.7
+            );
+            glow.addColorStopRGBA(0.15, 1, 1, 1, 1);
+            glow.addColorStopRGBA(0.5, 0.8, 0.8, 0.8, 1);
+            glow.addColorStopRGBA(1, 0.38, 0.38, 0.38, 1);
+            const bodyX = centerX - size * 0.18;
+            const bodyY = centerY - size * 0.22;
+            const bodyWidth = size * 0.36;
+            const bodyHeight = size * 0.48;
+
+            const drawBugBody = () => {
+                appendRoundedRectanglePath(
+                    cr,
+                    bodyX,
+                    bodyY,
+                    bodyWidth,
+                    bodyHeight,
+                    bodyWidth / 2
+                );
+                cr.newSubPath();
+                cr.arc(
+                    centerX,
+                    centerY - size * 0.32,
+                    size * 0.13,
+                    0,
+                    Math.PI * 2
+                );
+            };
+            const drawBug = () => {
+                drawBugBody();
+                cr.newSubPath();
+                cr.moveTo(centerX - size * 0.07, centerY - size * 0.41);
+                cr.lineTo(centerX - size * 0.2, centerY - size * 0.5);
+                cr.newSubPath();
+                cr.moveTo(centerX + size * 0.07, centerY - size * 0.41);
+                cr.lineTo(centerX + size * 0.2, centerY - size * 0.5);
+                for (const side of [-1, 1]) {
+                    for (const offset of [-0.15, 0, 0.15]) {
+                        const legY = centerY + size * offset;
+                        cr.newSubPath();
+                        cr.moveTo(centerX + side * size * 0.16, legY);
+                        cr.lineTo(centerX + side * size * 0.31, legY);
+                        cr.lineTo(centerX + side * size * 0.4, legY +
+                            Math.sign(offset || side) * size * 0.1);
+                    }
+                }
+            };
+
+            drawBug();
+            cr.setLineWidth(size * 0.11);
+            cr.setLineCap(Cairo.LineCap.ROUND);
+            cr.setLineJoin(Cairo.LineJoin.ROUND);
+            cr.setSource(glow);
+            cr.stroke();
+
+            drawBugBody();
+            const fill = new Cairo.RadialGradient(
+                lightCenterX,
+                lightCenterY,
+                0,
+                lightCenterX,
+                lightCenterY,
+                size
+            );
+            fill.addColorStopRGBA(0, 0.768, 0.768, 0.768, 1);
+            fill.addColorStopRGBA(0.45, 0.672, 0.672, 0.672, 1);
+            fill.addColorStopRGBA(1, 0.015, 0.015, 0.015, 1);
+            cr.setSource(fill);
+            cr.fill();
+            drawBug();
+            cr.setLineWidth(size * 0.055);
+            cr.setSourceRGBA(1, 1, 1, 0.9);
+            cr.stroke();
+        });
+
+        this._attachRimIconPointerAnimation(icon, pointer);
         return icon;
     }
 
@@ -246,18 +384,23 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         this._frameStack = null;
         this._frameDashboardFlow = null;
         this._settingsHeaderTitle = null;
-        this._dashboardHeaderBox = null;
         this._deleteFrameButton = null;
         this._profileSaveTimeoutId = 0;
         this._frameTileStyleProvider = null;
         this._supportHeartIcon = null;
+        this._bugReportIcon = null;
 
         const windowMotionController = new Gtk.EventControllerMotion();
         windowMotionController.connect('motion', (_controller, x, y) => {
-            if (this._supportHeartIcon) {
-                const width = Math.max(1, window.get_width());
-                const height = Math.max(1, window.get_height());
-                this._supportHeartIcon.setPointerTarget(
+            const width = Math.max(1, window.get_width());
+            const height = Math.max(1, window.get_height());
+            for (const icon of [
+                this._supportHeartIcon,
+                this._bugReportIcon,
+            ]) {
+                if (!icon)
+                    continue;
+                icon.setPointerTarget(
                     Math.max(0, Math.min(16, x * 16 / width)),
                     Math.max(0, Math.min(16, y * 16 / height))
                 );
@@ -281,6 +424,12 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         aboutButton.add_css_class('about-action-button');
         aboutButton.set_tooltip_text(_('About'));
         aboutButton.connect('clicked', () => this._showAboutDialog(window));
+        const footerBox = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            hexpand: true,
+            halign: Gtk.Align.END,
+        });
+        footerBox.append(aboutButton);
 
         const shellGroup = new Adw.PreferencesGroup();
         const shellBox = new Gtk.Box({
@@ -318,13 +467,6 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         headerText.append(headerSubtitle);
 
         headerBox.append(headerText);
-        this._dashboardHeaderBox = headerBox;
-        const titlebar = window.get_titlebar();
-        if (titlebar && typeof titlebar.pack_end === 'function')
-            titlebar.pack_end(aboutButton);
-        else
-            headerBox.append(aboutButton);
-        shellBox.append(headerBox);
 
         this._frameStack = new Gtk.Stack({
             transition_type: Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
@@ -333,16 +475,18 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             vexpand: true,
         });
         shellBox.append(this._frameStack);
+        shellBox.append(footerBox);
 
         window.add(page);
 
         // The dashboard presents one tile for each saved frame.
         const dashboardBox = new Gtk.Box({
             orientation: Gtk.Orientation.VERTICAL,
-            spacing: 12,
+            spacing: SPACING_MD,
             hexpand: true,
             vexpand: true,
         });
+        dashboardBox.append(headerBox);
         const dashboardScroll = new Gtk.ScrolledWindow({
             hexpand: true,
             vexpand: true,
@@ -831,16 +975,12 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
 
     // Switch the preferences stack back to the frame overview.
     _showDashboard() {
-        if (this._dashboardHeaderBox)
-            this._dashboardHeaderBox.set_visible(true);
         if (this._frameStack)
             this._frameStack.set_visible_child_name('dashboard');
     }
 
     // Switch the preferences stack to the selected frame's controls.
     _showSettingsPage() {
-        if (this._dashboardHeaderBox)
-            this._dashboardHeaderBox.set_visible(false);
         if (this._frameStack)
             this._frameStack.set_visible_child_name('settings');
     }
@@ -954,37 +1094,75 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
 
         const content = new Gtk.Box({
             orientation: Gtk.Orientation.VERTICAL,
-            spacing: SPACING_SM,
+            spacing: SPACING_XS,
             margin_top: SPACING_MD,
             margin_bottom: SPACING_MD,
             margin_start: SPACING_MD,
             margin_end: SPACING_MD,
         });
+        const branding = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: SPACING_XS,
+            halign: Gtk.Align.CENTER,
+            margin_top: SPACING_MD,
+        });
+        const logoPixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+            GLib.build_filenamev([this.path, 'icon.png']),
+            128,
+            128,
+            true
+        );
+        const logo = Gtk.Picture.new_for_paintable(
+            Gdk.Texture.new_for_pixbuf(logoPixbuf)
+        );
+        logo.set_content_fit(Gtk.ContentFit.CONTAIN);
+        logo.set_can_shrink(true);
+        logo.set_size_request(128, 128);
+        logo.set_halign(Gtk.Align.CENTER);
+        logo.set_valign(Gtk.Align.CENTER);
+        logo.set_hexpand(false);
+        logo.set_vexpand(false);
         const title = new Gtk.Label({
             label: _('Picture Desktop Widget Remake'),
-            xalign: 0,
+            xalign: 0.5,
             wrap: true,
+            hexpand: true,
         });
-        title.add_css_class('title-2');
+        branding.append(logo);
+        branding.append(title);
         const subtitle = new Gtk.Label({
             label: _('Version %s').format(this._getExtensionVersion()),
-            xalign: 0,
+            xalign: 0.5,
             wrap: true,
+            hexpand: true,
         });
         subtitle.add_css_class('dim-label');
         const credits = new Gtk.Label({
             label: _('Maintained by: Maximilian Rosenbaum'),
-            xalign: 0,
+            xalign: 0.5,
             wrap: true,
+            hexpand: true,
         });
-        credits.set_margin_bottom(SPACING_SM);
+        credits.set_margin_bottom(SPACING_XS);
 
         const actions = new Gtk.Box({
             orientation: Gtk.Orientation.HORIZONTAL,
             spacing: SPACING_SM,
-            halign: Gtk.Align.END,
+            halign: Gtk.Align.CENTER,
         });
         const supportHeartIcon = this._createSupportHeartIcon();
+        const bugReportIcon = this._createBugReportIcon();
+        const bugReportButton = this._createActionButton(
+            _('Report a Bug'),
+            'dialog-warning-symbolic',
+            'image-frame-action-button',
+            bugReportIcon
+        );
+        bugReportButton.connect('clicked', () => {
+            this._openExternalUrl(
+                'https://github.com/ZeysMockingjay/Picture-desktop-widget-remake/issues'
+            );
+        });
         const buyMeACoffeeButton = this._createActionButton(
             _('Buy Me a Coffee'),
             'emblem-favorite-symbolic',
@@ -995,50 +1173,55 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             this._openExternalUrl('https://buymeacoffee.com/MaximilianRosenbaum');
         });
 
+        actions.append(bugReportButton);
         actions.append(buyMeACoffeeButton);
-        content.append(title);
+        content.append(branding);
         content.append(subtitle);
         content.append(credits);
         content.append(actions);
         dialog.set_child(content);
         this._supportHeartIcon = supportHeartIcon;
+        this._bugReportIcon = bugReportIcon;
 
         const motionController = new Gtk.EventControllerMotion();
         motionController.connect('motion', (_controller, x, y) => {
-            const [hasHeartBounds, heartBounds] =
-                supportHeartIcon.compute_bounds(dialog);
-            if (!hasHeartBounds)
-                return;
-
             const width = Math.max(1, dialog.get_width());
             const height = Math.max(1, dialog.get_height());
-            const heartCenterX = heartBounds.get_x() + heartBounds.get_width() / 2;
-            const heartCenterY = heartBounds.get_y() + heartBounds.get_height() / 2;
-            const horizontalRange = Math.max(
-                heartCenterX,
-                width - heartCenterX,
-                1
-            );
-            const verticalRange = Math.max(
-                heartCenterY,
-                height - heartCenterY,
-                1
-            );
-            supportHeartIcon.setPointerTarget(
-                Math.max(0, Math.min(
-                    16,
-                    8 + (x - heartCenterX) * 8 / horizontalRange
-                )),
-                Math.max(0, Math.min(
-                    16,
-                    8 + (y - heartCenterY) * 8 / verticalRange
-                ))
-            );
+            for (const icon of [supportHeartIcon, bugReportIcon]) {
+                const [hasBounds, bounds] = icon.compute_bounds(dialog);
+                if (!hasBounds)
+                    continue;
+
+                const centerX = bounds.get_x() + bounds.get_width() / 2;
+                const centerY = bounds.get_y() + bounds.get_height() / 2;
+                const horizontalRange = Math.max(
+                    centerX,
+                    width - centerX,
+                    1
+                );
+                const verticalRange = Math.max(
+                    centerY,
+                    height - centerY,
+                    1
+                );
+                icon.setPointerTarget(
+                    Math.max(0, Math.min(
+                        16,
+                        8 + (x - centerX) * 8 / horizontalRange
+                    )),
+                    Math.max(0, Math.min(
+                        16,
+                        8 + (y - centerY) * 8 / verticalRange
+                    ))
+                );
+            }
         });
         dialog.add_controller(motionController);
         dialog.connect('close-request', () => {
             if (this._supportHeartIcon === supportHeartIcon)
                 this._supportHeartIcon = null;
+            if (this._bugReportIcon === bugReportIcon)
+                this._bugReportIcon = null;
             return false;
         });
         dialog.present();

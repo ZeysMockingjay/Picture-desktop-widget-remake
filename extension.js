@@ -2,6 +2,7 @@ import St from 'gi://St';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import GdkPixbuf from 'gi://GdkPixbuf';
+import Shell from 'gi://Shell';
 import Clutter from 'gi://Clutter';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension, gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -630,6 +631,118 @@ export default class PictureDesktopWidgetExtension extends Extension {
         };
     }
 
+    _getCoverDecodeSize(width, height, sourceWidth, sourceHeight, orientation) {
+        const rotated = orientation >= 5 && orientation <= 8;
+        const orientedWidth = rotated ? sourceHeight : sourceWidth;
+        const orientedHeight = rotated ? sourceWidth : sourceHeight;
+        const scale = Math.min(1, Math.max(
+            width / orientedWidth,
+            height / orientedHeight
+        ));
+        let targetWidth = Math.ceil(orientedWidth * scale);
+        let targetHeight = Math.ceil(orientedHeight * scale);
+        const maxDimension = 8192;
+        const maxPixels = 32 * 1024 * 1024;
+        const limitScale = Math.min(
+            1,
+            maxDimension / Math.max(targetWidth, targetHeight),
+            Math.sqrt(maxPixels / (targetWidth * targetHeight))
+        );
+        targetWidth = Math.max(1, Math.floor(targetWidth * limitScale));
+        targetHeight = Math.max(1, Math.floor(targetHeight * limitScale));
+        return rotated
+            ? { width: targetHeight, height: targetWidth }
+            : { width: targetWidth, height: targetHeight };
+    }
+
+    _showWidgetLoadingIndicator(widget, width, height, radiusPx, imagePath = '') {
+        widget.set_style(`
+            background-image: none;
+            background-color: transparent;
+            border-radius: ${radiusPx}px;
+        `);
+        if (imagePath) {
+            const preview = new St.Widget();
+            preview.set_style(`
+                background-image: url("${Gio.File.new_for_path(imagePath).get_uri()}");
+                background-size: cover;
+                background-repeat: no-repeat;
+                background-position: center;
+                border-radius: ${radiusPx}px;
+            `);
+            preview.add_effect_with_name('loading-blur', new Shell.BlurEffect({
+                brightness: 0.6,
+                mode: Shell.BlurMode.ACTOR,
+                radius: 8,
+            }));
+            preview.opacity = /\.jpe?g$/i.test(imagePath) ? 0 : 255;
+            widget.add_child(preview);
+            widget._loadingPreview = preview;
+            widget._loadingPreviewPath = imagePath;
+            widget._loadingPreviewWidth = width;
+            widget._loadingPreviewHeight = height;
+            this._setLoadingPreviewOrientation(preview, width, height, 1);
+        }
+        const loadingBox = new St.Widget({
+            x_expand: true,
+            y_expand: true,
+            x_align: Clutter.ActorAlign.FILL,
+            y_align: Clutter.ActorAlign.FILL,
+            layout_manager: new Clutter.BinLayout(),
+        });
+        loadingBox.set_size(width, height);
+        loadingBox.set_position(0, 0);
+        const spinner = new St.Widget({
+            content: new St.SpinnerContent(),
+            width: 32,
+            height: 32,
+            x_align: Clutter.ActorAlign.CENTER,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        spinner.set_style('color: white;');
+        loadingBox.add_child(spinner);
+        widget.add_child(loadingBox);
+        widget._loadingBox = loadingBox;
+    }
+
+    _setLoadingPreviewOrientation(preview, width, height, orientation) {
+        const rotated = orientation >= 5 && orientation <= 8;
+        const previewWidth = rotated ? height : width;
+        const previewHeight = rotated ? width : height;
+        const flipX = [2, 5, 7].includes(orientation);
+        const flipY = orientation === 4;
+        const rotation = ({
+            3: 180,
+            5: -90,
+            6: 90,
+            7: 90,
+            8: -90,
+        })[orientation] || 0;
+
+        preview.set_size(previewWidth, previewHeight);
+        preview.set_anchor_point(previewWidth / 2, previewHeight / 2);
+        preview.set_position(width / 2, height / 2);
+        preview.set_scale(flipX ? -1 : 1, flipY ? -1 : 1);
+        preview.set_rotation_angle(Clutter.RotateAxis.Z_AXIS, rotation);
+    }
+
+    _updateLoadingPreviewOrientation(path, orientation) {
+        for (const profile of this._profiles) {
+            if (profile.currentImagePath !== path)
+                continue;
+            const widget = this._widgetByProfileId.get(profile.id);
+            if (!widget || widget._loadingPreviewPath !== path)
+                continue;
+            this._setLoadingPreviewOrientation(
+                widget._loadingPreview,
+                widget._loadingPreviewWidth,
+                widget._loadingPreviewHeight,
+                orientation
+            );
+            widget._loadingPreview.opacity = 255;
+        }
+    }
+
     _selectRandomImage(profile, force = false, preserveCurrent = false) {
         // Select a random image for `profile` from the cachedFiles (or
         // rescan the folder if needed). Updates `profile.currentImagePath`.
@@ -1047,8 +1160,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
     }
 
     _updateWidgetAppearance(widget, profile) {
-        // Apply sizing, corner-radius, and either placeholder text or a
-        // background image URI to the widget's inline CSS.
+        // Apply sizing and update the widget's loading, empty, or image state.
         const radiusPercent = Math.max(0, profile.widgetCornerRadius || 0) / 100;
         const size = Math.max(20, profile.widgetSize || 200);
         const aspectRatio = Math.max(0.25, profile.widgetAspectRatio || 1.0);
@@ -1056,7 +1168,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         const height = size / Math.sqrt(aspectRatio);
         const radiusPx = radiusPercent * Math.min(width, height) / 2;
 
-        // Remove previously added label
+        // Remove transient empty/loading content before rebuilding the state.
         if (widget._emptyStateBox) {
             widget._emptyStateBox.destroy();
             widget._emptyStateBox = null;
@@ -1064,6 +1176,15 @@ export default class PictureDesktopWidgetExtension extends Extension {
         } else if (widget._label) {
             widget._label.destroy();
             widget._label = null;
+        }
+        if (widget._loadingBox) {
+            widget._loadingBox.destroy();
+            widget._loadingBox = null;
+        }
+        if (widget._loadingPreview) {
+            widget._loadingPreview.destroy();
+            widget._loadingPreview = null;
+            widget._loadingPreviewPath = '';
         }
 
         if (profile.visible === false) {
@@ -1084,6 +1205,15 @@ export default class PictureDesktopWidgetExtension extends Extension {
             }
             widget._activeImageLayer = -1;
             widget._displayedImagePath = '';
+            if (profile._statusMessage === _('Scanning folder...')) {
+                this._showWidgetLoadingIndicator(
+                    widget,
+                    width,
+                    height,
+                    radiusPx
+                );
+                return;
+            }
             widget.set_style(`
                 background-image: none;
                 background-color: rgba(24, 24, 24, 1);
@@ -1120,15 +1250,25 @@ export default class PictureDesktopWidgetExtension extends Extension {
             widget._emptyStateBox = emptyStateBox;
             widget._label = label;
         } else {
-            const { width, height } =
+            const { width: renderWidth, height: renderHeight } =
                 this._getWidgetRenderSize(widget, profile);
             const displayPath = this._getDisplayImagePath(
                 profile.currentImagePath,
-                width,
-                height
+                renderWidth,
+                renderHeight
             );
-            if (!displayPath)
+            if (!displayPath) {
+                if (widget._activeImageLayer < 0) {
+                    this._showWidgetLoadingIndicator(
+                        widget,
+                        width,
+                        height,
+                        radiusPx,
+                        profile.currentImagePath
+                    );
+                }
                 return;
+            }
             const imageUri = Gio.File.new_for_path(
                 displayPath
             ).get_uri();
@@ -1352,7 +1492,28 @@ export default class PictureDesktopWidgetExtension extends Extension {
         }
     }
 
-    _closeImageCacheStream(stream) {
+    _discardImageCacheFile(cacheFile) {
+        cacheFile.delete_async(
+            GLib.PRIORITY_LOW,
+            null,
+            (file, result) => {
+                try {
+                    file.delete_finish(result);
+                } catch (error) {
+                    if (!error.matches(
+                        Gio.IOErrorEnum,
+                        Gio.IOErrorEnum.NOT_FOUND
+                    )) {
+                        console.warn(
+                            `Unable to remove invalid resized image cache ${cacheFile.get_path()}: ${error}`
+                        );
+                    }
+                }
+            }
+        );
+    }
+
+    _closeImageCacheStream(stream, cacheFile = null) {
         stream.close_async(
             GLib.PRIORITY_LOW,
             null,
@@ -1362,6 +1523,8 @@ export default class PictureDesktopWidgetExtension extends Extension {
                 } catch (error) {
                     console.warn(`Unable to close resized image cache stream: ${error}`);
                 }
+                if (cacheFile)
+                    this._discardImageCacheFile(cacheFile);
             }
         );
     }
@@ -1392,45 +1555,70 @@ export default class PictureDesktopWidgetExtension extends Extension {
                     return;
                 }
 
-                pixbuf.save_to_stream_async(
-                    outputStream,
-                    'png',
-                    job.cancellable,
-                    (image, saveResult) => {
-                        if (this._imageProcessingJobs.get(jobKey) !== job) {
-                            this._closeImageCacheStream(outputStream);
-                            return;
-                        }
-
-                        try {
-                            image.save_to_stream_finish(saveResult);
-                        } catch (error) {
-                            this._closeImageCacheStream(outputStream);
-                            this._finishImageProcessing(jobKey, job, error);
-                            return;
-                        }
-
-                        outputStream.close_async(
-                            GLib.PRIORITY_LOW,
-                            job.cancellable,
-                            (stream, closeResult) => {
-                                try {
-                                    stream.close_finish(closeResult);
-                                    if (this._imageProcessingJobs.get(jobKey) !== job)
-                                        return;
-                                    this._displayImagePaths.set(
-                                        jobKey,
-                                        cacheFile.get_path()
-                                    );
-                                    this._finishImageProcessing(jobKey, job);
-                                    this._refreshWidgetsForImagePath(path);
-                                } catch (error) {
-                                    this._finishImageProcessing(jobKey, job, error);
-                                }
+                try {
+                    pixbuf.save_to_streamv_async(
+                        outputStream,
+                        'png',
+                        [],
+                        [],
+                        job.cancellable,
+                        (image, saveResult) => {
+                            if (this._imageProcessingJobs.get(jobKey) !== job) {
+                                this._closeImageCacheStream(outputStream);
+                                return;
                             }
-                        );
-                    }
-                );
+
+                            try {
+                                if (!GdkPixbuf.Pixbuf.save_to_stream_finish(
+                                    saveResult
+                                )) {
+                                    throw new Error(
+                                        'GdkPixbuf did not finish saving the rendition'
+                                    );
+                                }
+                            } catch (error) {
+                                this._closeImageCacheStream(
+                                    outputStream,
+                                    cacheFile
+                                );
+                                this._finishImageProcessing(
+                                    jobKey,
+                                    job,
+                                    error
+                                );
+                                return;
+                            }
+
+                            outputStream.close_async(
+                                GLib.PRIORITY_LOW,
+                                job.cancellable,
+                                (stream, closeResult) => {
+                                    try {
+                                        stream.close_finish(closeResult);
+                                        if (this._imageProcessingJobs.get(jobKey) !== job)
+                                            return;
+                                        this._displayImagePaths.set(
+                                            jobKey,
+                                            cacheFile.get_path()
+                                        );
+                                        this._finishImageProcessing(jobKey, job);
+                                        this._refreshWidgetsForImagePath(path);
+                                    } catch (error) {
+                                        this._discardImageCacheFile(cacheFile);
+                                        this._finishImageProcessing(
+                                            jobKey,
+                                            job,
+                                            error
+                                        );
+                                    }
+                                }
+                            );
+                        }
+                    );
+                } catch (error) {
+                    this._closeImageCacheStream(outputStream, cacheFile);
+                    this._finishImageProcessing(jobKey, job, error);
+                }
             }
         );
     }
@@ -1467,6 +1655,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                         info.get_attribute_uint64('standard::size'),
                         info.get_attribute_uint32('time::modified'),
                         info.get_attribute_uint32('time::modified-usec'),
+                        'cover-v2',
                         `${width}x${height}`,
                     ].join('|');
                     const cacheName = GLib.compute_checksum_for_string(
@@ -1484,62 +1673,151 @@ export default class PictureDesktopWidgetExtension extends Extension {
                 }
 
                 if (cacheFile.query_exists(null)) {
-                    this._displayImagePaths.set(jobKey, cacheFile.get_path());
-                    this._finishImageProcessing(jobKey, job);
-                    this._refreshWidgetsForImagePath(path);
-                    return;
+                    try {
+                        const cacheInfo = cacheFile.query_info(
+                            'standard::size',
+                            Gio.FileQueryInfoFlags.NONE,
+                            null
+                        );
+                        if (cacheInfo.get_size() > 0) {
+                            this._displayImagePaths.set(
+                                jobKey,
+                                cacheFile.get_path()
+                            );
+                            this._finishImageProcessing(jobKey, job);
+                            this._refreshWidgetsForImagePath(path);
+                            return;
+                        }
+                        cacheFile.delete(null);
+                    } catch (error) {
+                        if (!error.matches(
+                            Gio.IOErrorEnum,
+                            Gio.IOErrorEnum.NOT_FOUND
+                        )) {
+                            console.warn(
+                                `Unable to validate resized image cache ${cacheFile.get_path()}: ${error}`
+                            );
+                        }
+                    }
                 }
 
-                sourceFile.load_contents_async(
+                GdkPixbuf.Pixbuf.get_file_info_async(
+                    path,
                     job.cancellable,
-                    (imageFile, loadResult) => {
+                    (_imageFile, imageInfoResult) => {
                         if (this._imageProcessingJobs.get(jobKey) !== job)
                             return;
 
-                        let contents;
-                        let orientation = 1;
+                        let sourceWidth;
+                        let sourceHeight;
                         try {
-                            [, contents] =
-                                imageFile.load_contents_finish(loadResult);
-                            if (/\.jpe?g$/i.test(path))
-                                orientation = this._readJpegOrientation(contents);
+                            [, sourceWidth, sourceHeight] =
+                                GdkPixbuf.Pixbuf.get_file_info_finish(
+                                    imageInfoResult
+                                );
+                            if (!sourceWidth || !sourceHeight)
+                                throw new Error(
+                                    'Unable to determine image dimensions'
+                                );
                         } catch (error) {
                             this._finishImageProcessing(jobKey, job, error);
                             return;
                         }
 
-                        const rotated = orientation >= 5 && orientation <= 8;
-                        const decodeWidth = rotated ? height : width;
-                        const decodeHeight = rotated ? width : height;
-                        const stream = Gio.MemoryInputStream.new_from_bytes(
-                            new GLib.Bytes(contents)
-                        );
-                        GdkPixbuf.Pixbuf.new_from_stream_at_scale_async(
-                            stream,
-                            decodeWidth,
-                            decodeHeight,
-                            true,
+                        if (/\.jpe?g$/i.test(path)) {
+                            sourceFile.read_async(
+                                GLib.PRIORITY_HIGH,
+                                job.cancellable,
+                                (file, readResult) => {
+                                    let inputStream;
+                                    try {
+                                        inputStream = file.read_finish(readResult);
+                                    } catch (error) {
+                                        if (!job.cancellable.is_cancelled()) {
+                                            console.warn(
+                                                `Unable to read JPEG orientation header for ${path}: ${error}`
+                                            );
+                                        }
+                                        return;
+                                    }
+                                    if (this._imageProcessingJobs.get(jobKey) !== job) {
+                                        inputStream.close_async(
+                                            GLib.PRIORITY_LOW,
+                                            null,
+                                            (fileStream, closeResult) => {
+                                                try {
+                                                    fileStream.close_finish(
+                                                        closeResult
+                                                    );
+                                                } catch (error) {
+                                                    console.warn(
+                                                        `Unable to close JPEG orientation stream for ${path}: ${error}`
+                                                    );
+                                                }
+                                            }
+                                        );
+                                        return;
+                                    }
+
+                                    inputStream.read_bytes_async(
+                                        256 * 1024,
+                                        GLib.PRIORITY_HIGH,
+                                        job.cancellable,
+                                        (stream, bytesResult) => {
+                                            try {
+                                                const header =
+                                                    stream.read_bytes_finish(bytesResult);
+                                                this._updateLoadingPreviewOrientation(
+                                                    path,
+                                                    this._readJpegOrientation(
+                                                        header.get_data()
+                                                    )
+                                                );
+                                            } catch (error) {
+                                                if (!job.cancellable.is_cancelled()) {
+                                                    console.warn(
+                                                        `Unable to parse JPEG orientation header for ${path}: ${error}`
+                                                    );
+                                                }
+                                            }
+
+                                            inputStream.close_async(
+                                                GLib.PRIORITY_LOW,
+                                                null,
+                                                (fileStream, closeResult) => {
+                                                    try {
+                                                        fileStream.close_finish(
+                                                            closeResult
+                                                        );
+                                                    } catch (error) {
+                                                        console.warn(
+                                                            `Unable to close JPEG orientation stream for ${path}: ${error}`
+                                                        );
+                                                    }
+                                                }
+                                            );
+                                        }
+                                    );
+                                }
+                            );
+                        }
+
+                        sourceFile.load_contents_async(
                             job.cancellable,
-                            (_inputStream, decodeResult) => {
+                            (imageFile, loadResult) => {
                                 if (this._imageProcessingJobs.get(jobKey) !== job)
                                     return;
 
+                                let contents;
+                                let orientation = 1;
                                 try {
-                                    const decoded =
-                                        GdkPixbuf.Pixbuf.new_from_stream_finish(
-                                            decodeResult
-                                        );
-                                    const corrected =
-                                        this._transformImageOrientation(
-                                            decoded,
-                                            orientation
-                                        );
-                                    this._saveResizedImageToCache(
-                                        corrected,
-                                        cacheFile,
+                                    [, contents] =
+                                        imageFile.load_contents_finish(loadResult);
+                                    if (/\.jpe?g$/i.test(path))
+                                        orientation = this._readJpegOrientation(contents);
+                                    this._updateLoadingPreviewOrientation(
                                         path,
-                                        jobKey,
-                                        job
+                                        orientation
                                     );
                                 } catch (error) {
                                     this._finishImageProcessing(
@@ -1547,7 +1825,55 @@ export default class PictureDesktopWidgetExtension extends Extension {
                                         job,
                                         error
                                     );
+                                    return;
                                 }
+
+                                const decodeSize = this._getCoverDecodeSize(
+                                    width,
+                                    height,
+                                    sourceWidth,
+                                    sourceHeight,
+                                    orientation
+                                );
+                                const stream = Gio.MemoryInputStream.new_from_bytes(
+                                    new GLib.Bytes(contents)
+                                );
+                                GdkPixbuf.Pixbuf.new_from_stream_at_scale_async(
+                                    stream,
+                                    decodeSize.width,
+                                    decodeSize.height,
+                                    true,
+                                    job.cancellable,
+                                    (_inputStream, decodeResult) => {
+                                        if (this._imageProcessingJobs.get(jobKey) !== job)
+                                            return;
+
+                                        try {
+                                            const decoded =
+                                                GdkPixbuf.Pixbuf.new_from_stream_finish(
+                                                    decodeResult
+                                                );
+                                            const corrected =
+                                                this._transformImageOrientation(
+                                                    decoded,
+                                                    orientation
+                                                );
+                                            this._saveResizedImageToCache(
+                                                corrected,
+                                                cacheFile,
+                                                path,
+                                                jobKey,
+                                                job
+                                            );
+                                        } catch (error) {
+                                            this._finishImageProcessing(
+                                                jobKey,
+                                                job,
+                                                error
+                                            );
+                                        }
+                                    }
+                                );
                             }
                         );
                     }
