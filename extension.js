@@ -28,6 +28,13 @@ const MONITOR_RATE_LIMIT_MS = 500;
 const MONITOR_DEBOUNCE_MS = 400;
 const SKIP_DOT_DIRS = true;
 const SUPPORTED_IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.svg'];
+const DEBUG_LOGGING =
+    GLib.getenv('PICTURE_DESKTOP_WIDGET_DEBUG') === '1';
+
+function debugWarn(message) {
+    if (DEBUG_LOGGING)
+        console.warn(message);
+}
 
 // Check the compositor preference before starting image cross-fades.
 function isReducedMotionEnabled() {
@@ -142,6 +149,10 @@ export default class PictureDesktopWidgetExtension extends Extension {
     }
 
     _scheduleStartupProfileRefresh() {
+        if (this._startupRefreshId) {
+            GLib.Source.remove(this._startupRefreshId);
+            this._startupRefreshId = 0;
+        }
         if (this._startupProfileQueue.length === 0)
             return;
 
@@ -155,6 +166,9 @@ export default class PictureDesktopWidgetExtension extends Extension {
                     this._refreshProfile(profile, true);
 
                 if (this._startupProfileQueue.length > 0) {
+                    if (this._startupRefreshId)
+                        GLib.Source.remove(this._startupRefreshId);
+                    this._startupRefreshId = 0;
                     this._startupRefreshId = GLib.timeout_add(
                         GLib.PRIORITY_DEFAULT,
                         STARTUP_PROFILE_STAGGER_MS,
@@ -195,7 +209,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
             }, this);
             this._dirMonitors.set(profile.id, monitor);
         } catch (error) {
-            console.warn(`Failed to install monitor for ${profile.imagePath}: ${error}`);
+            debugWarn(`Failed to install monitor for ${profile.imagePath}: ${error}`);
         }
     }
 
@@ -854,7 +868,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                 try {
                     fileEnumerator.close_finish(result);
                 } catch (error) {
-                    console.warn(`Unable to close image folder enumerator: ${error}`);
+                    debugWarn(`Unable to close image folder enumerator: ${error}`);
                 }
             }
         );
@@ -901,7 +915,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                         Gio.IOErrorEnum,
                         Gio.IOErrorEnum.NOT_FOUND
                     )) {
-                        console.warn(
+                        debugWarn(
                             `Unable to read image folder cache for ${job.folderPath}: ${error}`
                         );
                     }
@@ -912,7 +926,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                 try {
                     cache = JSON.parse(new TextDecoder().decode(contents));
                 } catch (error) {
-                    console.warn(
+                    debugWarn(
                         `Unable to parse image folder cache for ${job.folderPath}: ${error}`
                     );
                     return;
@@ -935,7 +949,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                         !fileName.split('/').some(part => part === '..')
                     );
                 if (!validCache) {
-                    console.warn(
+                    debugWarn(
                         `Ignoring invalid image folder cache for ${job.folderPath}`
                     );
                     return;
@@ -970,7 +984,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                 try {
                     cacheFile.replace_contents_finish(result);
                 } catch (error) {
-                    console.warn(
+                    debugWarn(
                         `Unable to save image folder cache for ${job.folderPath}: ${error}`
                     );
                 }
@@ -1504,7 +1518,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                         Gio.IOErrorEnum,
                         Gio.IOErrorEnum.NOT_FOUND
                     )) {
-                        console.warn(
+                        debugWarn(
                             `Unable to remove invalid resized image cache ${cacheFile.get_path()}: ${error}`
                         );
                     }
@@ -1521,7 +1535,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                 try {
                     outputStream.close_finish(result);
                 } catch (error) {
-                    console.warn(`Unable to close resized image cache stream: ${error}`);
+                    debugWarn(`Unable to close resized image cache stream: ${error}`);
                 }
                 if (cacheFile)
                     this._discardImageCacheFile(cacheFile);
@@ -1542,7 +1556,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                         this._closeImageCacheStream(file.replace_finish(result));
                     } catch (error) {
                         if (!job.cancellable.is_cancelled())
-                            console.warn(`Unable to create resized image cache: ${error}`);
+                            debugWarn(`Unable to create resized image cache: ${error}`);
                     }
                     return;
                 }
@@ -1694,7 +1708,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                             Gio.IOErrorEnum,
                             Gio.IOErrorEnum.NOT_FOUND
                         )) {
-                            console.warn(
+                            debugWarn(
                                 `Unable to validate resized image cache ${cacheFile.get_path()}: ${error}`
                             );
                         }
@@ -1734,7 +1748,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                                         inputStream = file.read_finish(readResult);
                                     } catch (error) {
                                         if (!job.cancellable.is_cancelled()) {
-                                            console.warn(
+                                            debugWarn(
                                                 `Unable to read JPEG orientation header for ${path}: ${error}`
                                             );
                                         }
@@ -1750,7 +1764,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                                                         closeResult
                                                     );
                                                 } catch (error) {
-                                                    console.warn(
+                                                    debugWarn(
                                                         `Unable to close JPEG orientation stream for ${path}: ${error}`
                                                     );
                                                 }
@@ -1775,7 +1789,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                                                 );
                                             } catch (error) {
                                                 if (!job.cancellable.is_cancelled()) {
-                                                    console.warn(
+                                                    debugWarn(
                                                         `Unable to parse JPEG orientation header for ${path}: ${error}`
                                                     );
                                                 }
@@ -1790,7 +1804,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                                                             closeResult
                                                         );
                                                     } catch (error) {
-                                                        console.warn(
+                                                        debugWarn(
                                                             `Unable to close JPEG orientation stream for ${path}: ${error}`
                                                         );
                                                     }
