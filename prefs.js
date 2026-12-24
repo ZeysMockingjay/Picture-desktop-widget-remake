@@ -3,22 +3,101 @@
 import Adw from 'gi://Adw';
 import Gtk from 'gi://Gtk';
 import Gdk from 'gi://Gdk';
+import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Cairo from 'cairo';
+import Pango from 'gi://Pango';
 
 import { ExtensionPreferences, gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
-const FRAME_TILE_SIZE = 200;
+const FRAME_TILE_WIDTH = 360;
+const FRAME_TILE_HEIGHT = 250;
 const FRAME_TILE_PADDING = 12;
 const FRAME_TILE_SPACING = 12;
+const FRAME_TILE_VERTICAL_PADDING = 8;
+const FRAME_THUMBNAIL_SIZE = 34;
+const MAX_THUMBNAIL_SCAN_DEPTH = 6;
+const MAX_THUMBNAIL_SCAN_FILES = 20000;
+const SUPPORTED_IMAGE_EXTENSIONS = [
+    '.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.svg',
+];
 const SPACING_XS = 6;
 const SPACING_SM = 12;
 const SPACING_MD = 18;
 
+function appendHeartPath(cr, x, y, heartSize) {
+    cr.newPath();
+    const centerX = x + heartSize * 0.5;
+    const lobeCenterY = y + heartSize * 0.25;
+    const lobeRadius = heartSize * 0.25;
+    const tipY = y + heartSize * 0.88;
+    const leftCenterX = x + heartSize * 0.25;
+    const rightCenterX = x + heartSize * 0.75;
+    const dx = centerX - leftCenterX;
+    const dy = tipY - lobeCenterY;
+    const distanceSquared = dx * dx + dy * dy;
+    const tangentScale = lobeRadius ** 2 / distanceSquared;
+    const perpendicularScale = lobeRadius *
+        Math.sqrt(distanceSquared - lobeRadius ** 2) / distanceSquared;
+    const leftTangentX = leftCenterX +
+        tangentScale * dx - perpendicularScale * dy;
+    const leftTangentY = lobeCenterY +
+        tangentScale * dy + perpendicularScale * dx;
+    const rightTangentX = 2 * centerX - leftTangentX;
+    const tangentAngle = Math.atan2(
+        leftTangentY - lobeCenterY,
+        leftTangentX - leftCenterX
+    );
+    const rightTangentAngle = Math.atan2(
+        leftTangentY - lobeCenterY,
+        rightTangentX - rightCenterX
+    );
+
+    cr.moveTo(centerX, lobeCenterY);
+    cr.arcNegative(
+        leftCenterX, lobeCenterY,
+        lobeRadius, 0, tangentAngle - 2 * Math.PI
+    );
+    cr.lineTo(centerX, tipY);
+    cr.lineTo(rightTangentX, leftTangentY);
+    cr.arcNegative(
+        rightCenterX, lobeCenterY,
+        lobeRadius, rightTangentAngle, -Math.PI
+    );
+    cr.closePath();
+}
+
+function appendRoundedRectanglePath(cr, x, y, width, height, radius) {
+    const cornerRadius = Math.min(radius, width / 2, height / 2);
+    cr.newPath();
+    cr.moveTo(x + cornerRadius, y);
+    cr.lineTo(x + width - cornerRadius, y);
+    cr.arc(
+        x + width - cornerRadius, y + cornerRadius,
+        cornerRadius, -Math.PI / 2, 0
+    );
+    cr.lineTo(x + width, y + height - cornerRadius);
+    cr.arc(
+        x + width - cornerRadius, y + height - cornerRadius,
+        cornerRadius, 0, Math.PI / 2
+    );
+    cr.lineTo(x + cornerRadius, y + height);
+    cr.arc(
+        x + cornerRadius, y + height - cornerRadius,
+        cornerRadius, Math.PI / 2, Math.PI
+    );
+    cr.lineTo(x, y + cornerRadius);
+    cr.arc(
+        x + cornerRadius, y + cornerRadius,
+        cornerRadius, Math.PI, 3 * Math.PI / 2
+    );
+    cr.closePath();
+}
+
 export default class PictureDesktopWidgetPreferences extends ExtensionPreferences {
     // Create a consistent icon-and-label button for preference actions.
-    _createActionButton(label, iconName, cssClass = '') {
+    _createActionButton(label, iconName, cssClass = '', customIcon = null) {
         const button = new Gtk.Button();
         const content = new Gtk.Box({
             orientation: Gtk.Orientation.HORIZONTAL,
@@ -26,7 +105,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             halign: Gtk.Align.CENTER,
             valign: Gtk.Align.CENTER,
         });
-        const icon = new Gtk.Image({
+        const icon = customIcon || new Gtk.Image({
             icon_name: iconName,
             pixel_size: 16,
             halign: Gtk.Align.CENTER,
@@ -44,11 +123,118 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         return button;
     }
 
+    // Draw the support heart at the compact size used by the action button.
+    _createSupportHeartIcon() {
+        const icon = new Gtk.DrawingArea({
+            content_width: 16,
+            content_height: 16,
+            width_request: 16,
+            height_request: 16,
+            halign: Gtk.Align.CENTER,
+            valign: Gtk.Align.CENTER,
+        });
+        let pointerX = 8;
+        let pointerY = 8;
+        let targetPointerX = pointerX;
+        let targetPointerY = pointerY;
+        let pointerTickCallbackId = 0;
+        let lastFrameTime = 0;
+
+        icon.set_draw_func((_area, cr, width, height) => {
+            const size = Math.min(width, height) * 0.84;
+            const x = (width - size) / 2;
+            const y = (height - size) / 2;
+            const centerX = width / 2;
+            const centerY = height / 2;
+            const directionX = pointerX - centerX;
+            const directionY = pointerY - centerY;
+            const pointerDistance = Math.hypot(directionX, directionY);
+            const unitX = pointerDistance > 0 ? directionX / pointerDistance : 0;
+            const unitY = pointerDistance > 0 ? directionY / pointerDistance : 0;
+            const horizontalEdgeDistance = unitX > 0
+                ? (width - centerX) / unitX
+                : unitX < 0
+                    ? centerX / -unitX
+                    : Infinity;
+            const verticalEdgeDistance = unitY > 0
+                ? (height - centerY) / unitY
+                : unitY < 0
+                    ? centerY / -unitY
+                    : Infinity;
+            const edgeDistance = Math.min(
+                horizontalEdgeDistance,
+                verticalEdgeDistance
+            );
+            const progress = Math.min(1, pointerDistance / edgeDistance);
+            const lightCenterX = centerX + unitX * size * 0.38 * progress;
+            const lightCenterY = centerY + unitY * size * 0.38 * progress;
+            appendHeartPath(cr, x, y, size);
+
+            const rimLight = new Cairo.RadialGradient(
+                pointerX, pointerY, 0,
+                pointerX, pointerY, size * 1.2
+            );
+            rimLight.addColorStopRGBA(0.15, 1, 0.1, 0.42, 1);
+            rimLight.addColorStopRGBA(0.45, 0.96, 0.02, 0.28, 1);
+            rimLight.addColorStopRGBA(0.75, 0.65, 0, 0.19, 1);
+            rimLight.addColorStopRGBA(1, 0.25, 0, 0.07, 1);
+            cr.setLineWidth(size * 0.16);
+            cr.setLineJoin(Cairo.LineJoin.ROUND);
+            cr.setSource(rimLight);
+            cr.stroke();
+
+            appendHeartPath(cr, x, y, size);
+            const heartFill = new Cairo.RadialGradient(
+                lightCenterX, lightCenterY, 0,
+                lightCenterX, lightCenterY, size
+            );
+            heartFill.addColorStopRGBA(0, 0.76, 0.015, 0.23, 1);
+            heartFill.addColorStopRGBA(0.45, 0.68, 0.006, 0.19, 1);
+            heartFill.addColorStopRGBA(1, 0.48, 0, 0.13, 1);
+            cr.setSource(heartFill);
+            cr.fill();
+        });
+
+        icon.setPointerTarget = (x, y) => {
+            targetPointerX = x;
+            targetPointerY = y;
+            if (pointerTickCallbackId)
+                return;
+
+            pointerTickCallbackId = icon.add_tick_callback(
+                (_widget, frameClock) => {
+                    const frameTime = frameClock.get_frame_time();
+                    const elapsed = lastFrameTime > 0
+                        ? Math.min((frameTime - lastFrameTime) / 1000000, 0.05)
+                        : 0;
+                    lastFrameTime = frameTime;
+                    const progress = 1 - Math.exp(-elapsed / 0.09);
+                    pointerX += (targetPointerX - pointerX) * progress;
+                    pointerY += (targetPointerY - pointerY) * progress;
+
+                    if (Math.abs(targetPointerX - pointerX) < 0.1 &&
+                        Math.abs(targetPointerY - pointerY) < 0.1) {
+                        pointerX = targetPointerX;
+                        pointerY = targetPointerY;
+                        pointerTickCallbackId = 0;
+                        lastFrameTime = 0;
+                        icon.queue_draw();
+                        return false;
+                    }
+
+                    icon.queue_draw();
+                    return true;
+                }
+            );
+        };
+        return icon;
+    }
+
     // Build the frame dashboard, settings page, and their signal handlers.
     fillPreferencesWindow(window) {
         this.settings = this.getSettings();
         this._developerErrors = [];
-        window.set_default_size(780, 700);
+        window.set_default_size(900, 800);
         this._profiles = this._normalizeProfiles(this._loadProfiles());
         this._activeProfileId = this.settings.get_string('active-profile-id') ||
                                 this._profiles[0]?.id || '';
@@ -60,12 +246,30 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         this._frameStack = null;
         this._frameDashboardFlow = null;
         this._settingsHeaderTitle = null;
-        this._settingsHeaderSubtitle = null;
+        this._dashboardHeaderBox = null;
         this._deleteFrameButton = null;
         this._profileSaveTimeoutId = 0;
         this._frameTileStyleProvider = null;
+        this._supportHeartIcon = null;
 
-        // Add the shared page header and top-level container.
+        const windowMotionController = new Gtk.EventControllerMotion();
+        windowMotionController.connect('motion', (_controller, x, y) => {
+            if (this._supportHeartIcon) {
+                const width = Math.max(1, window.get_width());
+                const height = Math.max(1, window.get_height());
+                this._supportHeartIcon.setPointerTarget(
+                    Math.max(0, Math.min(16, x * 16 / width)),
+                    Math.max(0, Math.min(16, y * 16 / height))
+                );
+            }
+            this._updateFrameTileRims(window, x, y);
+        });
+        windowMotionController.connect(
+            'leave', () => this._clearFrameTileRims()
+        );
+        window.add_controller(windowMotionController);
+
+        // Add the dashboard header and top-level container.
         const page = new Adw.PreferencesPage();
         page.set_title(_('Image Frames'));
         page.set_name(_('Image Frames'));
@@ -82,6 +286,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         const shellBox = new Gtk.Box({
             orientation: Gtk.Orientation.VERTICAL,
             spacing: SPACING_MD,
+            hexpand: true,
         });
         shellGroup.add(shellBox);
         page.add(shellGroup);
@@ -113,24 +318,21 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         headerText.append(headerSubtitle);
 
         headerBox.append(headerText);
-        headerBox.append(aboutButton);
+        this._dashboardHeaderBox = headerBox;
+        const titlebar = window.get_titlebar();
+        if (titlebar && typeof titlebar.pack_end === 'function')
+            titlebar.pack_end(aboutButton);
+        else
+            headerBox.append(aboutButton);
         shellBox.append(headerBox);
 
         this._frameStack = new Gtk.Stack({
             transition_type: Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
-            transition_duration: 220,
+            transition_duration: 320,
             hexpand: true,
             vexpand: true,
         });
         shellBox.append(this._frameStack);
-
-        const aboutActions = new Gtk.Box({
-            orientation: Gtk.Orientation.HORIZONTAL,
-            halign: Gtk.Align.END,
-            margin_top: SPACING_SM,
-        });
-        aboutActions.append(aboutButton);
-        shellBox.append(aboutActions);
 
         window.add(page);
 
@@ -149,11 +351,13 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         this._frameDashboardFlow = new Gtk.FlowBox({
             selection_mode: Gtk.SelectionMode.NONE,
             valign: Gtk.Align.START,
-            row_spacing: SPACING_SM,
+            row_spacing: SPACING_XS,
             column_spacing: SPACING_SM,
             homogeneous: false,
-            max_children_per_line: 4,
+            min_children_per_line: 2,
+            max_children_per_line: 2,
         });
+        this._frameDashboardFlow.add_css_class('image-frame-dashboard-flow');
         dashboardScroll.set_child(this._frameDashboardFlow);
         dashboardBox.append(dashboardScroll);
         this._frameStack.add_named(dashboardBox, 'dashboard');
@@ -167,91 +371,84 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         });
         settingsBox.add_css_class('image-frame-settings-panel');
 
-        const settingsHeader = new Gtk.Box({
-            orientation: Gtk.Orientation.HORIZONTAL,
-            spacing: SPACING_SM,
+        const settingsHeader = new Gtk.CenterBox({
             hexpand: true,
             margin_bottom: SPACING_SM,
         });
         settingsHeader.add_css_class('image-frame-settings-header');
-        const settingsBack = this._createActionButton(
-            _('Back to image frames'),
-            'go-previous-symbolic',
-            'image-frame-action-button image-frame-action-button-compact'
-        );
-        settingsBack.set_tooltip_text(_('Back to image frames'));
+        const settingsBack = new Gtk.Button({
+            icon_name: 'go-previous-symbolic',
+            tooltip_text: _('Back to image frames'),
+            valign: Gtk.Align.CENTER,
+        });
+        settingsBack.add_css_class('image-frame-back-button');
         settingsBack.connect('clicked', () => this._showDashboard());
 
-        const settingsHeaderText = new Gtk.Box({
-            orientation: Gtk.Orientation.VERTICAL,
-            spacing: SPACING_XS,
-            hexpand: true,
-        });
         this._settingsHeaderTitle = new Gtk.Label({
-            label: _('Image Frame Settings'),
-            xalign: 0,
-            wrap: true,
+            label: this._getActiveProfile()?.name || _('Frame 1'),
+            xalign: 0.5,
+            justify: Gtk.Justification.CENTER,
+            ellipsize: Pango.EllipsizeMode.END,
+            max_width_chars: 40,
+            valign: Gtk.Align.CENTER,
         });
         this._settingsHeaderTitle.add_css_class('title-1');
-        this._settingsHeaderSubtitle = new Gtk.Label({
-            label: _('Edit the selected frame below.'),
-            xalign: 0,
-            wrap: true,
+        const titleEditIcon = new Gtk.Image({
+            icon_name: 'document-edit-symbolic',
+            pixel_size: 14,
+            valign: Gtk.Align.CENTER,
         });
-        this._settingsHeaderSubtitle.add_css_class('dim-label');
-        settingsHeaderText.append(this._settingsHeaderTitle);
-        settingsHeaderText.append(this._settingsHeaderSubtitle);
-        settingsHeader.append(settingsBack);
-        settingsHeader.append(settingsHeaderText);
+        const titleButtonContent = new Gtk.CenterBox();
+        titleButtonContent.set_center_widget(this._settingsHeaderTitle);
+        titleButtonContent.set_end_widget(titleEditIcon);
+        const titleButton = new Gtk.Button();
+        titleButton.set_child(titleButtonContent);
+        titleButton.add_css_class('frame-title-edit-button');
+        titleButton.set_tooltip_text(_('Edit frame title'));
+        titleButton.connect('clicked', () => this._editActiveFrameName(window));
+        settingsHeader.set_start_widget(settingsBack);
+        settingsHeader.set_center_widget(titleButton);
         settingsBox.append(settingsHeader);
 
         const settingsScroll = new Gtk.ScrolledWindow({
             hexpand: true,
             vexpand: true,
             hscrollbar_policy: Gtk.PolicyType.NEVER,
+            overlay_scrolling: false,
         });
         const settingsContent = new Gtk.Box({
             orientation: Gtk.Orientation.VERTICAL,
             spacing: SPACING_MD,
             hexpand: true,
             vexpand: true,
-            margin_end: SPACING_SM,
-            margin_bottom: SPACING_MD,
+            halign: Gtk.Align.FILL,
+            margin_start: SPACING_XS,
+            margin_end: SPACING_XS,
+            margin_bottom: SPACING_SM,
         });
+        settingsContent.add_css_class('image-frame-settings-content');
         settingsScroll.set_child(settingsContent);
 
-        // Keep frame identity and visibility controls together.
+        // Keep frame identity and hidden state together.
         const frameGroup = new Adw.PreferencesGroup();
-        frameGroup.set_title(_('Image Frame Details'));
+        frameGroup.set_title(_('Frame'));
         frameGroup.set_description(
-            _('Name the frame and decide whether it is visible on the desktop.')
+            _('Choose whether this frame is hidden on the desktop.')
         );
 
-        this._frameNameRow = new Adw.EntryRow({ title: _('Image Frame Name') });
-        this._frameNameRow.set_text(this._getActiveProfile()?.name || _('Frame 1'));
-        this._frameNameRow.connect('notify::text', () => {
+        this._hiddenRow = new Adw.SwitchRow({
+            title: _('Hidden on Desktop'),
+            subtitle: _('Hide this frame from the desktop without deleting it'),
+        });
+        this._hiddenRow.set_active(this._getActiveProfile()?.visible === false);
+        this._hiddenRow.connect('notify::active', () => {
             const profile = this._getActiveProfile();
             if (!profile) return;
-            profile.name = this._frameNameRow.get_text();
-            this._queueSaveProfiles();
-            this._updateFrameTile(profile);
-            this._syncActiveFrameHeaders(profile);
-        });
-        frameGroup.add(this._frameNameRow);
-
-        this._visibleRow = new Adw.SwitchRow({
-            title: _('Visible on Desktop'),
-            subtitle: _('Show or hide this image frame without deleting it'),
-        });
-        this._visibleRow.set_active(this._getActiveProfile()?.visible !== false);
-        this._visibleRow.connect('notify::active', () => {
-            const profile = this._getActiveProfile();
-            if (!profile) return;
-            profile.visible = this._visibleRow.get_active();
+            profile.visible = !this._hiddenRow.get_active();
             this._queueSaveProfiles();
             this._updateFrameTile(profile);
         });
-        frameGroup.add(this._visibleRow);
+        frameGroup.add(this._hiddenRow);
 
         this._deleteFrameButton = this._createActionButton(_('Delete selected frame'), 'user-trash-symbolic', 'image-frame-action-button destructive-action');
         this._deleteFrameButton.connect('clicked', () => {
@@ -288,19 +485,25 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             dialog.present();
         });
 
-        // Group image source, sizing, layout, and refresh controls.
+        // Keep folder selection separate from layout and image timing.
         const imageGroup = new Adw.PreferencesGroup();
-        imageGroup.set_title(_('Image Source'));
+        imageGroup.set_title(_('Image'));
         imageGroup.set_description(
-            _('Pick the folder, size, position, rounding, and refresh timing for this frame.')
+            _('Choose the folder that supplies images for this frame.')
         );
 
         this._imagePathRow = this._createFolderChooserRow(
-            _('Image Folder'), settingsScroll,
+            _('Folder'), settingsScroll,
             () => this._getActiveProfile()?.imagePath || '',
             value => this._setActiveProfileValue('imagePath', value)
         );
         imageGroup.add(this._imagePathRow);
+
+        const layoutGroup = new Adw.PreferencesGroup();
+        layoutGroup.set_title(_('Layout'));
+        layoutGroup.set_description(
+            _('Adjust the frame size, position, aspect ratio, and corners.')
+        );
 
         this._sizeRow = this._createSpinRow(
             _('Widget Size (px)'), 50, 2000, 1, 10,
@@ -308,21 +511,21 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             value => this._setActiveProfileValue('widgetSize', value)
         );
         this._sizeRow.set_subtitle(_('Controls the overall footprint of the frame'));
-        imageGroup.add(this._sizeRow);
+        layoutGroup.add(this._sizeRow);
 
         this._xPositionRow = this._createSpinRow(
             _('X Position (px)'), 0, 100000, 5, 50,
             () => this._getActiveProfile()?.widgetPositionX || 0,
             value => this._setActiveProfileValue('widgetPositionX', value)
         );
-        imageGroup.add(this._xPositionRow);
+        layoutGroup.add(this._xPositionRow);
 
         this._yPositionRow = this._createSpinRow(
             _('Y Position (px)'), 0, 100000, 5, 50,
             () => this._getActiveProfile()?.widgetPositionY || 0,
             value => this._setActiveProfileValue('widgetPositionY', value)
         );
-        imageGroup.add(this._yPositionRow);
+        layoutGroup.add(this._yPositionRow);
 
         this._aspectRatioRow = this._createSliderRow(
             _('Aspect Ratio'), 0.25, 4, 0.01, 0.1,
@@ -330,7 +533,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             value => this._setActiveProfileValue('widgetAspectRatio', value)
         );
         this._aspectRatioRow.set_subtitle(_('Width relative to height (1.0 = square)'));
-        imageGroup.add(this._aspectRatioRow);
+        layoutGroup.add(this._aspectRatioRow);
 
         this._cornerRadiusRow = this._createSliderRow(
             _('Corner Radius (%)'), 0, 100, 1, 10,
@@ -338,15 +541,20 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             value => this._setActiveProfileValue('widgetCornerRadius', value)
         );
         this._cornerRadiusRow.set_subtitle(_('Percentage of the shortest side'));
-        imageGroup.add(this._cornerRadiusRow);
+        layoutGroup.add(this._cornerRadiusRow);
 
+        const timingGroup = new Adw.PreferencesGroup();
+        timingGroup.set_title(_('Image Changes'));
+        timingGroup.set_description(
+            _('Set how often images change and how the transition looks.')
+        );
         this._timeoutRow = this._createSpinRow(
             _('Refresh Interval (s)'), 5, 100000, 5, 60,
             () => this._getActiveProfile()?.widgetTimeout || 60,
             value => this._setActiveProfileValue('widgetTimeout', value)
         );
         this._timeoutRow.set_subtitle(_('How often a new random image is selected'));
-        imageGroup.add(this._timeoutRow);
+        timingGroup.add(this._timeoutRow);
 
         this._fadeDurationRow = this._createSpinRow(
             _('Fade Duration (ms)'), 0, 3000, 50, 500,
@@ -356,14 +564,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         this._fadeDurationRow.set_subtitle(
             _('Set to 0 to change images instantly')
         );
-        imageGroup.add(this._fadeDurationRow);
-
-        this._currentInfoRow = new Adw.ActionRow({
-            title: _('Current Image'),
-            subtitle: this._getActiveProfile()?.currentImagePath || _('(none selected yet)'),
-            activatable: false,
-        });
-        imageGroup.add(this._currentInfoRow);
+        timingGroup.add(this._fadeDurationRow);
 
         // Separate destructive actions from the editable frame settings.
         const actionsGroup = new Adw.PreferencesGroup();
@@ -382,6 +583,8 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
 
         settingsContent.append(frameGroup);
         settingsContent.append(imageGroup);
+        settingsContent.append(layoutGroup);
+        settingsContent.append(timingGroup);
         settingsContent.append(actionsGroup);
         settingsBox.append(settingsScroll);
         this._frameStack.add_named(settingsBox, 'settings');
@@ -392,6 +595,8 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
 
         window.connect('close-request', () => {
             this._flushQueuedProfileSave();
+            for (const tile of this._frameCards.values())
+                this._cancelFrameThumbnail(tile);
             this._uninstallFrameTileStyles();
             this.settings = null;
         });
@@ -582,6 +787,10 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             this._syncActiveFrameHeaders(profile);
         } else if (key === 'visible') {
             this._updateFrameTile(profile);
+        } else if (key === 'imagePath') {
+            const tile = this._frameCards.get(profile.id);
+            if (tile)
+                this._loadFrameTileThumbnail(profile, tile);
         }
     }
 
@@ -597,9 +806,6 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         }
 
         this._syncActiveFrameHeaders(profile);
-        if (this._frameNameRow && this._frameNameRow.get_text() !== (profile.name || _('Frame 1')))
-            this._frameNameRow.set_text(profile.name || _('Frame 1'));
-
         if (this._sizeRow)
             this._sizeRow.set_value(profile.widgetSize || 200);
         if (this._xPositionRow)
@@ -616,25 +822,25 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             this._aspectRatioRow.set_value(profile.widgetAspectRatio || 1.0);
         if (this._imagePathRow)
             this._imagePathRow.set_subtitle(profile.imagePath || '');
-        if (this._visibleRow)
-            this._visibleRow.set_active(profile.visible !== false);
-        if (this._currentInfoRow) {
-            this._currentInfoRow.set_subtitle(
-                profile.currentImagePath || _('(none selected yet)')
-            );
-        }
+        const isHidden = profile.visible === false;
+        if (this._hiddenRow && this._hiddenRow.get_active() !== isHidden)
+            this._hiddenRow.set_active(isHidden);
         if (this._deleteFrameButton)
             this._deleteFrameButton.set_sensitive(this._profiles.length > 1);
     }
 
     // Switch the preferences stack back to the frame overview.
     _showDashboard() {
+        if (this._dashboardHeaderBox)
+            this._dashboardHeaderBox.set_visible(true);
         if (this._frameStack)
             this._frameStack.set_visible_child_name('dashboard');
     }
 
     // Switch the preferences stack to the selected frame's controls.
     _showSettingsPage() {
+        if (this._dashboardHeaderBox)
+            this._dashboardHeaderBox.set_visible(false);
         if (this._frameStack)
             this._frameStack.set_visible_child_name('settings');
     }
@@ -741,7 +947,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         const dialog = new Gtk.Window({
             title: _('About'),
             transient_for: window,
-            modal: true,
+            modal: false,
             resizable: false,
             default_width: 520,
         });
@@ -767,236 +973,74 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         });
         subtitle.add_css_class('dim-label');
         const credits = new Gtk.Label({
-            label: _(
-                'Maintained by: Maximilian Rosenbaum, Elias-Leander Ahlers\nOriginal creator: GaszokS (Picture Desktop Widget)'
-            ),
+            label: _('Maintained by: Maximilian Rosenbaum'),
             xalign: 0,
             wrap: true,
         });
+        credits.set_margin_bottom(SPACING_SM);
 
-        const supportActions = new Gtk.Box({
+        const actions = new Gtk.Box({
             orientation: Gtk.Orientation.HORIZONTAL,
-            spacing: SPACING_XS,
+            spacing: SPACING_SM,
             halign: Gtk.Align.END,
         });
+        const supportHeartIcon = this._createSupportHeartIcon();
         const buyMeACoffeeButton = this._createActionButton(
             _('Buy Me a Coffee'),
             'emblem-favorite-symbolic',
-            'image-frame-action-button'
+            'image-frame-action-button',
+            supportHeartIcon
         );
         buyMeACoffeeButton.connect('clicked', () => {
             this._openExternalUrl('https://buymeacoffee.com/MaximilianRosenbaum');
         });
 
-        const debugSupportButton = this._createActionButton(
-            _('Debug Support'),
-            'emblem-favorite-symbolic',
-            'image-frame-action-button'
-        );
-        debugSupportButton.connect('clicked', () => {
-            this._showSupportPreview(window);
-        });
-
-        supportActions.append(buyMeACoffeeButton);
-        supportActions.append(debugSupportButton);
-
-        const actions = new Gtk.Box({
-            orientation: Gtk.Orientation.HORIZONTAL,
-            spacing: SPACING_XS,
-            halign: Gtk.Align.END,
-        });
-        const detailsButton = this._createActionButton(
-            _('Details'),
-            'dialog-information-symbolic',
-            'image-frame-action-button'
-        );
-        detailsButton.connect('clicked', () => {
-            dialog.close();
-            this._showAboutDetails(window);
-        });
-
-        const developerOutputButton = this._createActionButton(
-            _('Developer Output'),
-            'utilities-terminal-symbolic',
-            'image-frame-action-button'
-        );
-        developerOutputButton.connect('clicked', () => {
-            this._showDeveloperOutput(window);
-        });
-
-        actions.append(detailsButton);
-        actions.append(developerOutputButton);
+        actions.append(buyMeACoffeeButton);
         content.append(title);
         content.append(subtitle);
         content.append(credits);
-        content.append(supportActions);
         content.append(actions);
         dialog.set_child(content);
-        dialog.present();
-    }
-
-    // Show a large interactive heart prototype before integrating it into the support link.
-    _showSupportPreview(window) {
-        const preview = new Gtk.Window({
-            title: _('Support Button Preview (20x)'),
-            transient_for: window,
-            modal: true,
-            resizable: false,
-            default_width: 320,
-            default_height: 340,
-        });
-        const content = new Gtk.Box({
-            orientation: Gtk.Orientation.VERTICAL,
-            spacing: SPACING_SM,
-            margin_top: SPACING_MD,
-            margin_bottom: SPACING_MD,
-            margin_start: SPACING_MD,
-            margin_end: SPACING_MD,
-            halign: Gtk.Align.CENTER,
-        });
-        const drawingArea = new Gtk.DrawingArea({
-            content_width: 240,
-            content_height: 240,
-            halign: Gtk.Align.CENTER,
-        });
-        let pointerX = 120;
-        let pointerY = 120;
-
-        drawingArea.set_draw_func((_area, cr, width, height) => {
-            const size = Math.min(200, width - 12, height - 12);
-            const left = (width - size) / 2;
-            const top = (height - size) / 2;
-            const appendHeartPath = () => {
-                cr.newPath();
-                const x = left;
-                const y = top;
-                const heartSize = size;
-                const centerX = x + heartSize * 0.5;
-                const lobeCenterY = y + heartSize * 0.25;
-                const lobeRadius = heartSize * 0.25;
-                const tipY = y + heartSize * 0.88;
-                const leftCenterX = x + heartSize * 0.25;
-                const rightCenterX = x + heartSize * 0.75;
-                const dx = centerX - leftCenterX;
-                const dy = tipY - lobeCenterY;
-                const distanceSquared = dx * dx + dy * dy;
-                const tangentScale = lobeRadius ** 2 / distanceSquared;
-                const perpendicularScale = lobeRadius *
-                    Math.sqrt(distanceSquared - lobeRadius ** 2) / distanceSquared;
-                const leftTangentX = leftCenterX +
-                    tangentScale * dx - perpendicularScale * dy;
-                const leftTangentY = lobeCenterY +
-                    tangentScale * dy + perpendicularScale * dx;
-                const rightTangentX = 2 * centerX - leftTangentX;
-                const tangentAngle = Math.atan2(
-                    leftTangentY - lobeCenterY,
-                    leftTangentX - leftCenterX
-                );
-                const rightTangentAngle = Math.atan2(
-                    leftTangentY - lobeCenterY,
-                    rightTangentX - rightCenterX
-                );
-
-                cr.moveTo(centerX, lobeCenterY);
-                cr.arcNegative(
-                    leftCenterX, lobeCenterY,
-                    lobeRadius, 0, tangentAngle - 2 * Math.PI
-                );
-                cr.lineTo(centerX, tipY);
-                cr.lineTo(rightTangentX, leftTangentY);
-                cr.arcNegative(
-                    rightCenterX, lobeCenterY,
-                    lobeRadius, rightTangentAngle, -Math.PI
-                );
-                cr.closePath();
-            };
-
-            appendHeartPath();
-            const highlight = new Cairo.RadialGradient(
-                pointerX, pointerY, 0,
-                pointerX, pointerY, size * 0.78
-            );
-            highlight.addColorStopRGBA(0, 1, 0.95, 0.98, 1);
-            highlight.addColorStopRGBA(0.15, 1, 0.1, 0.42, 1);
-            highlight.addColorStopRGBA(0.45, 0.96, 0.02, 0.28, 1);
-            highlight.addColorStopRGBA(0.75, 0.57, 0, 0.16, 1);
-            highlight.addColorStopRGBA(1, 0.17, 0, 0.05, 1);
-            cr.setLineWidth(10);
-            cr.setLineJoin(Cairo.LineJoin.ROUND);
-            cr.setSource(highlight);
-            cr.stroke();
-
-            appendHeartPath();
-            cr.setSourceRGBA(0.58, 0, 0.16, 1);
-            cr.fill();
-        });
+        this._supportHeartIcon = supportHeartIcon;
 
         const motionController = new Gtk.EventControllerMotion();
         motionController.connect('motion', (_controller, x, y) => {
-            pointerX = x;
-            pointerY = y;
-            drawingArea.queue_draw();
-        });
-        drawingArea.add_controller(motionController);
+            const [hasHeartBounds, heartBounds] =
+                supportHeartIcon.compute_bounds(dialog);
+            if (!hasHeartBounds)
+                return;
 
-        const supportLabel = new Gtk.Label({ label: _('Support') });
-        supportLabel.add_css_class('title-1');
-        const instructions = new Gtk.Label({
-            label: _('Move the pointer over the heart to move its rim light.'),
-            wrap: true,
-            justify: Gtk.Justification.CENTER,
+            const width = Math.max(1, dialog.get_width());
+            const height = Math.max(1, dialog.get_height());
+            const heartCenterX = heartBounds.get_x() + heartBounds.get_width() / 2;
+            const heartCenterY = heartBounds.get_y() + heartBounds.get_height() / 2;
+            const horizontalRange = Math.max(
+                heartCenterX,
+                width - heartCenterX,
+                1
+            );
+            const verticalRange = Math.max(
+                heartCenterY,
+                height - heartCenterY,
+                1
+            );
+            supportHeartIcon.setPointerTarget(
+                Math.max(0, Math.min(
+                    16,
+                    8 + (x - heartCenterX) * 8 / horizontalRange
+                )),
+                Math.max(0, Math.min(
+                    16,
+                    8 + (y - heartCenterY) * 8 / verticalRange
+                ))
+            );
         });
-        instructions.add_css_class('dim-label');
-        content.append(drawingArea);
-        content.append(supportLabel);
-        content.append(instructions);
-        preview.set_child(content);
-        preview.present();
-    }
-
-    // Show the usage summary and supported image formats.
-    _showAboutDetails(window) {
-        const dialog = new Gtk.Window({
-            title: _('Details'),
-            transient_for: window,
-            modal: true,
-            default_width: 560,
-            default_height: 340,
+        dialog.add_controller(motionController);
+        dialog.connect('close-request', () => {
+            if (this._supportHeartIcon === supportHeartIcon)
+                this._supportHeartIcon = null;
+            return false;
         });
-
-        const content = new Gtk.Box({
-            orientation: Gtk.Orientation.VERTICAL,
-            spacing: SPACING_SM,
-            margin_top: SPACING_MD,
-            margin_bottom: SPACING_MD,
-            margin_start: SPACING_MD,
-            margin_end: SPACING_MD,
-        });
-        const detailsText = new Gtk.Label({
-            label: _(
-                '<b>Image Frames</b>\nCreate multiple desktop frames that display random images from your selected folders.\n\n<b>How to use</b>\nAdd a frame from the dashboard, open its settings, and configure folder, size, position, rounding, and refresh interval.\n\n<b>Supported formats</b>\nJPEG, PNG, GIF, BMP, WebP, SVG.'
-            ),
-            use_markup: true,
-            xalign: 0,
-            wrap: true,
-        });
-        const actions = new Gtk.Box({
-            orientation: Gtk.Orientation.HORIZONTAL,
-            spacing: SPACING_XS,
-            halign: Gtk.Align.END,
-        });
-        const issueButton = this._createActionButton(
-            _('Report an Issue'),
-            'dialog-warning-symbolic',
-            'image-frame-action-button'
-        );
-        issueButton.connect('clicked', () => {
-            this._openExternalUrl('https://github.com/ZeysMockingjay/Picture-desktop-widget-remake/issues');
-        });
-        actions.append(issueButton);
-        content.append(detailsText);
-        content.append(actions);
-        dialog.set_child(content);
         dialog.present();
     }
 
@@ -1009,14 +1053,56 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         }
     }
 
+    _editActiveFrameName(window) {
+        const profile = this._getActiveProfile();
+        if (!profile)
+            return;
+
+        const dialog = new Adw.MessageDialog({
+            transient_for: window,
+            heading: _('Edit frame title'),
+            body: _('Enter a name for this frame.'),
+            close_response: 'cancel',
+        });
+        dialog.add_response('cancel', _('_Cancel'));
+        dialog.add_response('save', _('_Save'));
+        dialog.set_response_appearance(
+            'save', Adw.ResponseAppearance.SUGGESTED
+        );
+        dialog.set_default_response('save');
+
+        const nameEntry = new Gtk.Entry({
+            text: profile.name || '',
+            placeholder_text: _('Frame name'),
+            activates_default: true,
+            hexpand: true,
+            height_request: 40,
+        });
+        dialog.set_extra_child(nameEntry);
+        const updateSaveEnabled = () => {
+            dialog.set_response_enabled(
+                'save', nameEntry.get_text().trim().length > 0
+            );
+        };
+        nameEntry.connect('changed', updateSaveEnabled);
+        updateSaveEnabled();
+
+        dialog.connect('response', (dlg, response) => {
+            if (response === 'save') {
+                this._setActiveProfileValue(
+                    'name', nameEntry.get_text().trim()
+                );
+            }
+            dlg.destroy();
+        });
+        dialog.present();
+        nameEntry.grab_focus();
+    }
+
     // Keep the settings page heading in sync with the active frame.
     _syncActiveFrameHeaders(profile) {
         if (this._settingsHeaderTitle)
             this._settingsHeaderTitle.set_label(profile?.name || _('Image Frames'));
-        if (this._settingsHeaderSubtitle)
-            this._settingsHeaderSubtitle.set_label(
-                _('Adjust the folder, size, position, rounding, and refresh interval.')
-            );
     }
 
     // Apply the selected style to only the active frame tile.
@@ -1029,17 +1115,291 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         }
     }
 
-    // Refresh labels and status on one dashboard tile after an edit.
+    // Refresh labels and thumbnail state on one dashboard tile after an edit.
     _updateFrameTile(profile) {
         const tile = this._frameCards.get(profile.id);
         if (!tile)
             return;
         if (tile._titleLabel)
             tile._titleLabel.set_label(profile.name || _('Image frame'));
-        if (tile._statusLabel)
-            tile._statusLabel.set_label(profile.visible === false ? _('Hidden') : _('Visible'));
         if (tile._subtitleLabel)
             tile._subtitleLabel.set_label(profile.id === this._activeProfileId ? _('Open its settings') : _('Tap to edit'));
+        const isHidden = profile.visible === false;
+        if (tile._thumbnailHiddenIcon)
+            tile._thumbnailHiddenIcon.set_visible(isHidden);
+        if (tile._thumbnailImagePath &&
+            tile._thumbnailIsHidden !== isHidden) {
+            this._setFrameTileThumbnailImage(
+                profile, tile, tile._thumbnailImagePath
+            );
+        }
+    }
+
+    _drawFrameRimLight(cr, width, height, pointerX, pointerY, styleWidget, {
+        inset = 1.5,
+        radius = 12,
+        lineWidth = 2,
+        active = true,
+        baseFrame = false,
+    } = {}) {
+        const styleContext = styleWidget.get_style_context();
+        const [hasAccentColor, accentColor] =
+            styleContext.lookup_color('accent_bg_color');
+        const color = hasAccentColor
+            ? accentColor
+            : styleContext.get_color();
+        const x = inset;
+        const y = inset;
+        const innerWidth = Math.max(0, width - inset * 2);
+        const innerHeight = Math.max(0, height - inset * 2);
+
+        if (baseFrame) {
+            appendRoundedRectanglePath(
+                cr, x, y, innerWidth, innerHeight, radius
+            );
+            cr.setLineWidth(lineWidth + 2);
+            cr.setLineJoin(Cairo.LineJoin.ROUND);
+            cr.setSourceRGBA(color.red, color.green, color.blue, 0.24);
+            cr.stroke();
+        }
+
+        if (!active)
+            return;
+
+        const light = new Cairo.RadialGradient(
+            pointerX, pointerY, 0,
+            pointerX, pointerY, Math.hypot(width, height) * 0.65
+        );
+        light.addColorStopRGBA(
+            0, color.red, color.green, color.blue, 0.85
+        );
+        light.addColorStopRGBA(
+            0.35, color.red, color.green, color.blue, 0.48
+        );
+        light.addColorStopRGBA(
+            1, color.red, color.green, color.blue, 0
+        );
+        appendRoundedRectanglePath(
+            cr, x, y, innerWidth, innerHeight, radius
+        );
+        cr.setLineWidth(lineWidth);
+        cr.setLineJoin(Cairo.LineJoin.ROUND);
+        cr.setSource(light);
+        cr.stroke();
+    }
+
+    _cancelFrameThumbnail(tile) {
+        const job = tile._thumbnailScanJob;
+        if (!job)
+            return;
+
+        tile._thumbnailScanJob = null;
+        if (job.id)
+            GLib.Source.remove(job.id);
+        if (job.enumerator) {
+            try {
+                job.enumerator.close(null);
+            } catch (error) {
+                this._recordDeveloperError(
+                    `Unable to close thumbnail scan for ${job.folderPath}: ${error}`
+                );
+            }
+        }
+    }
+
+    _loadFrameTileThumbnail(profile, tile) {
+        if (tile._thumbnailFolderPath === profile.imagePath)
+            return;
+
+        this._cancelFrameThumbnail(tile);
+        tile._thumbnailFolderPath = profile.imagePath;
+        tile._thumbnailHasImage = false;
+        tile._thumbnailImagePath = '';
+        tile._thumbnailIsHidden = null;
+        tile._thumbnailPicture = null;
+        tile._thumbnailHiddenIcon.set_visible(profile.visible === false);
+        tile._thumbnailOverlay.set_child(tile._thumbnailPlaceholder);
+        tile._thumbnailRim.queue_draw();
+
+        if (!profile.imagePath)
+            return;
+
+        const job = {
+            folderPath: profile.imagePath,
+            directories: [{
+                file: Gio.File.new_for_path(profile.imagePath),
+                relativeBase: '',
+                depth: 0,
+            }],
+            fileNames: [],
+            enumerator: null,
+            relativeBase: '',
+            directoryFile: null,
+            directoryDepth: 0,
+            processedFiles: 0,
+            id: 0,
+        };
+        tile._thumbnailScanJob = job;
+
+        const finish = () => {
+            if (tile._thumbnailScanJob !== job)
+                return;
+            if (job.enumerator) {
+                const enumerator = job.enumerator;
+                job.enumerator = null;
+                try {
+                    enumerator.close(null);
+                } catch (error) {
+                    this._recordDeveloperError(
+                        `Unable to close thumbnail scan for ${job.folderPath}: ${error}`
+                    );
+                }
+            }
+            tile._thumbnailScanJob = null;
+
+            const firstImage = job.fileNames.sort()[0];
+            if (!firstImage)
+                return;
+
+            const imagePath = GLib.build_filenamev([
+                job.folderPath,
+                firstImage,
+            ]);
+            this._setFrameTileThumbnailImage(profile, tile, imagePath);
+        };
+
+        const processBatch = () => {
+            if (tile._thumbnailScanJob !== job)
+                return GLib.SOURCE_REMOVE;
+
+            let processed = 0;
+            try {
+                while (processed < 100 &&
+                    job.processedFiles < MAX_THUMBNAIL_SCAN_FILES) {
+                    if (!job.enumerator) {
+                        const nextDirectory = job.directories.shift();
+                        if (!nextDirectory) {
+                            finish();
+                            return GLib.SOURCE_REMOVE;
+                        }
+                        if (nextDirectory.depth >= MAX_THUMBNAIL_SCAN_DEPTH)
+                            continue;
+
+                        job.enumerator = nextDirectory.file.enumerate_children(
+                            'standard::name,standard::type',
+                            Gio.FileQueryInfoFlags.NONE,
+                            null
+                        );
+                        job.relativeBase = nextDirectory.relativeBase;
+                        job.directoryFile = nextDirectory.file;
+                        job.directoryDepth = nextDirectory.depth;
+                    }
+
+                    const info = job.enumerator.next_file(null);
+                    processed++;
+                    job.processedFiles++;
+                    if (!info) {
+                        job.enumerator.close(null);
+                        job.enumerator = null;
+                        continue;
+                    }
+
+                    const childName = info.get_name();
+                    if (childName.startsWith('.'))
+                        continue;
+                    const relativePath = job.relativeBase
+                        ? `${job.relativeBase}/${childName}`
+                        : childName;
+                    const childFile = job.directoryFile.get_child(childName);
+                    if (info.get_file_type() === Gio.FileType.DIRECTORY) {
+                        job.directories.push({
+                            file: childFile,
+                            relativeBase: relativePath,
+                            depth: job.directoryDepth + 1,
+                        });
+                    } else if (SUPPORTED_IMAGE_EXTENSIONS.some(
+                        extension => childName.toLowerCase().endsWith(extension)
+                    )) {
+                        job.fileNames.push(relativePath);
+                    }
+                }
+            } catch (error) {
+                if (job.enumerator) {
+                    try {
+                        job.enumerator.close(null);
+                    } catch (closeError) {
+                        this._recordDeveloperError(
+                            `Unable to close thumbnail scan for ${job.folderPath}: ${closeError}`
+                        );
+                    }
+                    job.enumerator = null;
+                }
+                job.directories = [];
+                this._recordDeveloperError(
+                    `Unable to scan frame thumbnail folder ${job.folderPath}: ${error}`
+                );
+                finish();
+                return GLib.SOURCE_REMOVE;
+            }
+
+            if (job.processedFiles >= MAX_THUMBNAIL_SCAN_FILES) {
+                finish();
+                return GLib.SOURCE_REMOVE;
+            }
+            job.id = GLib.idle_add(
+                GLib.PRIORITY_DEFAULT_IDLE,
+                processBatch
+            );
+            return GLib.SOURCE_REMOVE;
+        };
+
+        job.id = GLib.idle_add(
+            GLib.PRIORITY_DEFAULT_IDLE,
+            processBatch
+        );
+    }
+
+    _setFrameTileThumbnailImage(profile, tile, imagePath) {
+        const isHidden = profile.visible === false;
+        if (tile._thumbnailImagePath === imagePath &&
+            tile._thumbnailIsHidden === isHidden)
+            return;
+
+        try {
+            let picture = tile._thumbnailPicture;
+            if (!picture) {
+                picture = new Gtk.Picture({
+                    can_shrink: true,
+                    content_fit: Gtk.ContentFit.COVER,
+                    width_request: FRAME_THUMBNAIL_SIZE,
+                    height_request: FRAME_THUMBNAIL_SIZE,
+                    halign: Gtk.Align.CENTER,
+                    valign: Gtk.Align.CENTER,
+                    hexpand: false,
+                    vexpand: false,
+                });
+                picture.add_css_class('frame-thumbnail');
+                tile._thumbnailPicture = picture;
+            }
+
+            const source = GdkPixbuf.Pixbuf.new_from_file(imagePath);
+            let displayPixbuf = source;
+            if (isHidden) {
+                displayPixbuf = source.copy();
+                source.saturate_and_pixelate(displayPixbuf, 0, false);
+            }
+            picture.set_paintable(Gdk.Texture.new_for_pixbuf(displayPixbuf));
+
+            tile._thumbnailImagePath = imagePath;
+            tile._thumbnailIsHidden = isHidden;
+            tile._thumbnailOverlay.set_child(picture);
+            tile._thumbnailHasImage = true;
+            tile._thumbnailRim.queue_draw();
+        } catch (error) {
+            this._recordDeveloperError(
+                `Unable to load frame thumbnail ${imagePath}: ${error}`
+            );
+        }
     }
 
     // Return the first unused sequential "Frame N" name.
@@ -1085,6 +1445,9 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         if (!this._frameDashboardFlow)
             return;
 
+        for (const tile of this._frameCards.values())
+            this._cancelFrameThumbnail(tile);
+
         let child = this._frameDashboardFlow.get_first_child();
         while (child) {
             const next = child.get_next_sibling();
@@ -1099,14 +1462,10 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             const child = new Gtk.FlowBoxChild({
                 hexpand: false,
                 halign: Gtk.Align.CENTER,
-                width_request: FRAME_TILE_SIZE + (FRAME_TILE_PADDING * 2),
-                height_request: FRAME_TILE_SIZE + (FRAME_TILE_PADDING * 2),
+                width_request: FRAME_TILE_WIDTH,
+                height_request: FRAME_TILE_HEIGHT,
             });
             child.set_child(addTile);
-            /* Ensure the FlowBoxChild cell exactly matches the visual tile
-             * size (tile size + internal padding). This avoids FlowBox cells
-             * being wider than the tile and creating a larger clickable area
-             * to the right of the visual button. */
             this._frameDashboardFlow.insert(child, -1);
         }
 
@@ -1117,12 +1476,10 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
                 const child = new Gtk.FlowBoxChild({
                     hexpand: false,
                     halign: Gtk.Align.CENTER,
-                    width_request: FRAME_TILE_SIZE + (FRAME_TILE_PADDING * 2),
-                    height_request: FRAME_TILE_SIZE + (FRAME_TILE_PADDING * 2),
+                    width_request: FRAME_TILE_WIDTH,
+                    height_request: FRAME_TILE_HEIGHT,
                 });
                 child.set_child(tile);
-                /* Force the FlowBoxChild to the exact tile footprint so the
-                 * interactive cell matches the visible button bounds. */
                 this._frameDashboardFlow.insert(child, -1);
             }
         }
@@ -1136,8 +1493,8 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         // profile (or the add-new tile). Tiles are fixed-size buttons
         // that contain an icon, title, subtitle and optional status line.
         const tile = new Gtk.Button({
-            width_request: FRAME_TILE_SIZE,
-            height_request: FRAME_TILE_SIZE,
+            width_request: FRAME_TILE_WIDTH,
+            height_request: FRAME_TILE_HEIGHT,
             halign: Gtk.Align.CENTER,
             valign: Gtk.Align.CENTER,
             hexpand: false,
@@ -1145,16 +1502,18 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         });
         tile.set_has_frame(true);
         tile.add_css_class('frame-tile');
-        if (isAdd)
+        if (isAdd) {
+            tile.add_css_class('frame-add-tile');
             tile.add_css_class('suggested-action');
+        }
         if (isActive)
             tile.add_css_class('frame-selected');
 
         const box = new Gtk.Box({
             orientation: Gtk.Orientation.VERTICAL,
             spacing: FRAME_TILE_SPACING,
-            margin_top: FRAME_TILE_PADDING,
-            margin_bottom: FRAME_TILE_PADDING,
+            margin_top: FRAME_TILE_VERTICAL_PADDING,
+            margin_bottom: FRAME_TILE_VERTICAL_PADDING,
             margin_start: FRAME_TILE_PADDING,
             margin_end: FRAME_TILE_PADDING,
             halign: Gtk.Align.CENTER,
@@ -1163,9 +1522,33 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         });
         const icon = new Gtk.Image({
             icon_name: isAdd ? 'list-add-symbolic' : 'folder-pictures-symbolic',
-            pixel_size: 34,
+            pixel_size: FRAME_THUMBNAIL_SIZE,
+            width_request: FRAME_THUMBNAIL_SIZE,
+            height_request: FRAME_THUMBNAIL_SIZE,
             halign: Gtk.Align.CENTER,
         });
+        const thumbnailOverlay = new Gtk.Overlay({
+            width_request: FRAME_THUMBNAIL_SIZE,
+            height_request: FRAME_THUMBNAIL_SIZE,
+            halign: Gtk.Align.CENTER,
+            valign: Gtk.Align.CENTER,
+        });
+        thumbnailOverlay.add_css_class('frame-thumbnail-container');
+        thumbnailOverlay.set_overflow(Gtk.Overflow.HIDDEN);
+        thumbnailOverlay.set_child(icon);
+        const hiddenIcon = new Gtk.Image({
+            icon_name: 'view-conceal-symbolic',
+            pixel_size: 18,
+            halign: Gtk.Align.CENTER,
+            valign: Gtk.Align.CENTER,
+            visible: !isAdd && profile.visible === false,
+        });
+        hiddenIcon.add_css_class('frame-thumbnail-hidden-icon');
+        hiddenIcon.set_can_target(false);
+        thumbnailOverlay.add_overlay(hiddenIcon);
+        const thumbnailRim = new Gtk.DrawingArea();
+        thumbnailRim.set_can_target(false);
+        thumbnailOverlay.add_overlay(thumbnailRim);
         const title = new Gtk.Label({
             label: isAdd ? _('Add image frame') : (profile.name || _('Image frame')),
             xalign: 0.5,
@@ -1182,25 +1565,61 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         });
         subtitle.set_halign(Gtk.Align.CENTER);
         subtitle.add_css_class('dim-label');
-        const status = new Gtk.Label({
-            label: isAdd ? '' : (profile.visible === false ? _('Hidden') : _('Visible')),
-            xalign: 0.5,
-            justify: Gtk.Justification.CENTER,
-            wrap: true,
-        });
-        status.set_halign(Gtk.Align.CENTER);
-        if (!isAdd)
-            status.add_css_class('caption');
 
-        box.append(icon);
+        box.append(thumbnailOverlay);
         box.append(title);
         box.append(subtitle);
-        if (!isAdd)
-            box.append(status);
-        tile.set_child(box);
+        const tileContent = new Gtk.Overlay({
+            hexpand: true,
+            vexpand: true,
+        });
+        tileContent.set_child(box);
+        const rimLight = new Gtk.DrawingArea();
+        rimLight.set_can_target(false);
+        tileContent.add_overlay(rimLight);
+        tile.set_child(tileContent);
         tile._titleLabel = title;
         tile._subtitleLabel = subtitle;
-        tile._statusLabel = status;
+        tile._thumbnailOverlay = thumbnailOverlay;
+        tile._thumbnailPlaceholder = icon;
+        tile._thumbnailHiddenIcon = hiddenIcon;
+        tile._thumbnailRim = thumbnailRim;
+        tile._thumbnailHasImage = false;
+        tile._frameRimLight = rimLight;
+
+        const rimState = {
+            active: false,
+            x: FRAME_TILE_WIDTH / 2,
+            y: FRAME_TILE_HEIGHT / 2,
+        };
+        rimLight.set_draw_func((_area, cr, width, height) => {
+            this._drawFrameRimLight(
+                cr, width, height, rimState.x, rimState.y, tile,
+                { active: rimState.active, radius: 12, lineWidth: 2 }
+            );
+        });
+        const thumbnailRimState = {
+            active: false,
+            x: FRAME_THUMBNAIL_SIZE / 2,
+            y: FRAME_THUMBNAIL_SIZE / 2,
+        };
+        thumbnailRim.set_draw_func((_area, cr, width, height) => {
+            if (!tile._thumbnailHasImage)
+                return;
+            this._drawFrameRimLight(
+                cr, width, height,
+                thumbnailRimState.x, thumbnailRimState.y, tile,
+                {
+                    active: thumbnailRimState.active,
+                    baseFrame: true,
+                    inset: 1,
+                    radius: 6,
+                    lineWidth: 2,
+                }
+            );
+        });
+        tile._frameRimState = rimState;
+        tile._thumbnailRimState = thumbnailRimState;
 
         if (isAdd) {
             tile.connect('clicked', () => {
@@ -1217,9 +1636,78 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
                 this._setActiveFrame(profile.id);
                 this._showSettingsPage();
             });
+            this._loadFrameTileThumbnail(profile, tile);
         }
 
         return tile;
+    }
+
+    _updateFrameTileRims(window, x, y) {
+        const dashboardVisible =
+            this._frameStack?.get_visible_child_name() === 'dashboard';
+
+        for (const tile of this._frameCards.values()) {
+            const rimLight = tile._frameRimLight;
+            const rimState = tile._frameRimState;
+            const thumbnailRim = tile._thumbnailRim;
+            const thumbnailRimState = tile._thumbnailRimState;
+            const [hasTileBounds, tileBounds] = tile.compute_bounds(window);
+            const withinTile = dashboardVisible && hasTileBounds &&
+                x >= tileBounds.get_x() &&
+                x <= tileBounds.get_x() + tileBounds.get_width() &&
+                y >= tileBounds.get_y() &&
+                y <= tileBounds.get_y() + tileBounds.get_height();
+            const [hasRimBounds, rimBounds] = rimLight.compute_bounds(window);
+            const [hasThumbnailBounds, thumbnailBounds] =
+                thumbnailRim.compute_bounds(window);
+
+            rimState.active = withinTile && hasRimBounds;
+            thumbnailRimState.active = withinTile && hasThumbnailBounds;
+            if (hasRimBounds) {
+                rimState.x = Math.max(
+                    0,
+                    Math.min(
+                        rimLight.get_width(),
+                        x - rimBounds.get_x()
+                    )
+                );
+                rimState.y = Math.max(
+                    0,
+                    Math.min(
+                        rimLight.get_height(),
+                        y - rimBounds.get_y()
+                    )
+                );
+            }
+            if (hasThumbnailBounds) {
+                thumbnailRimState.x = Math.max(
+                    0,
+                    Math.min(
+                        thumbnailRim.get_width(),
+                        x - thumbnailBounds.get_x()
+                    )
+                );
+                thumbnailRimState.y = Math.max(
+                    0,
+                    Math.min(
+                        thumbnailRim.get_height(),
+                        y - thumbnailBounds.get_y()
+                    )
+                );
+            }
+
+            rimLight.queue_draw();
+            thumbnailRim.queue_draw();
+        }
+    }
+
+    _clearFrameTileRims() {
+        for (const tile of this._frameCards.values()) {
+            tile._frameRimState.active = false;
+            tile._thumbnailRimState.active = false;
+            tile._frameRimLight.queue_draw();
+            tile._thumbnailRim.queue_draw();
+        }
     }
 
     _installFrameTileStyles() {
@@ -1231,10 +1719,42 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         this._frameTileStyleProvider = new Gtk.CssProvider();
         const css = `
             .frame-tile {
-                min-width: ${FRAME_TILE_SIZE}px;
-                min-height: ${FRAME_TILE_SIZE}px;
+                min-width: ${FRAME_TILE_WIDTH}px;
+                min-height: ${FRAME_TILE_HEIGHT}px;
+                max-height: ${FRAME_TILE_HEIGHT}px;
                 padding: 0;
                 border-radius: 12px;
+            }
+
+            .frame-tile.frame-add-tile {
+                min-width: ${FRAME_TILE_WIDTH}px;
+                min-height: ${FRAME_TILE_HEIGHT}px;
+                max-height: ${FRAME_TILE_HEIGHT}px;
+                padding: 0;
+                margin: 0;
+            }
+
+            .image-frame-dashboard-flow > flowboxchild,
+            .image-frame-dashboard-flow > flowboxchild:hover,
+            .image-frame-dashboard-flow > flowboxchild:focus,
+            .image-frame-dashboard-flow > flowboxchild:selected {
+                background-color: transparent;
+                border-color: transparent;
+                box-shadow: none;
+                outline-style: none;
+            }
+
+            .frame-thumbnail-container,
+            .frame-thumbnail {
+                border-radius: 7px;
+                overflow: hidden;
+            }
+
+            .frame-thumbnail-hidden-icon {
+                color: @theme_fg_color;
+                background-color: alpha(@window_bg_color, 0.82);
+                border-radius: 9999px;
+                padding: 3px;
             }
 
             .image-frame-action-button {
@@ -1266,6 +1786,18 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
 
             .image-frame-settings-header {
                 margin-bottom: 0;
+            }
+
+            .image-frame-back-button {
+                min-width: 30px;
+                min-height: 30px;
+                padding: 0;
+                border-radius: 50%;
+            }
+
+            .frame-title-edit-button {
+                padding: 2px 6px;
+                border-radius: 8px;
             }
 
             .frame-tile.frame-selected {
