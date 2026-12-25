@@ -133,3 +133,11 @@
     padding: 4px 14px;
     border-radius: 12px;
 }
+
+.glow-button-label {
+    padding: 5px 12px;
+    border-radius: 9999px;
+    font-weight: bold;
+    color: white;
+    background-color: #2b2b30;
+}

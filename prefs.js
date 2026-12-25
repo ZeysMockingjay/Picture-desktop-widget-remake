@@ -10,13 +10,15 @@ import { FrameSettings } from './lib/prefs/frameSettings.js';
 import { createAddTile, FrameTile } from './lib/prefs/frameTile.js';
 import { createBugIcon, createHeartIcon, createInfoIcon } from './lib/prefs/glowIcons.js';
 import { lightIcons } from './lib/prefs/pointerLight.js';
-import { createGlowButton, openUri } from './lib/prefs/widgets.js';
+import { createColumn, createGlowButtons, openUri } from './lib/prefs/widgets.js';
 import { createProfile, loadProfiles, saveProfiles } from './lib/profiles.js';
 
 const SAVE_INTERVAL_MS = 60;
 const NEW_FRAME_OFFSET = 40;
 // Distance of the close button from the edge of the window.
 const WINDOW_BUTTON_MARGIN = 11;
+// Keeps the page above the buttons at the bottom of the window.
+const BUTTON_BAR_HEIGHT = 30;
 
 export default class PictureDesktopWidgetPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -40,6 +42,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             transition_type: Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
             transition_duration: 320,
             vexpand: true,
+            margin_bottom: BUTTON_BAR_HEIGHT,
         });
         this._stack.add_named(this._createDashboard(), 'dashboard');
         this._page = new FrameSettings(window, this._imageCache, {
@@ -53,25 +56,35 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         const bug = createBugIcon();
         const heart = createHeartIcon();
         const info = createInfoIcon();
-        const cornerButtons = new Gtk.Box({
-            spacing: 6,
+        const cornerButtons = createGlowButtons([
+            {
+                icon: bug,
+                label: _('Suggestions / Bug reports'),
+                onClicked: () => openUri(window, getIssuesUri(this.metadata)),
+            },
+            {
+                icon: heart,
+                label: _('Support my work'),
+                onClicked: () => openUri(window, SUPPORT_URI),
+            },
+            { icon: info, label: _('About'), onClicked: () => this._showAbout() },
+        ]);
+        cornerButtons.set({
             halign: Gtk.Align.END,
             valign: Gtk.Align.END,
             margin_end: WINDOW_BUTTON_MARGIN,
             margin_bottom: WINDOW_BUTTON_MARGIN,
         });
-        cornerButtons.append(createGlowButton(bug, _('Report a Bug'),
-            () => openUri(window, getIssuesUri(this.metadata))));
-        cornerButtons.append(createGlowButton(heart, _('Buy Me a Coffee'),
-            () => openUri(window, SUPPORT_URI)));
-        cornerButtons.append(createGlowButton(info, _('About'), () => this._showAbout()));
 
         const group = new Adw.PreferencesGroup();
         group.add(this._stack);
-        const page = new Adw.PreferencesPage({ title: _('Image Frames') });
+        const page = new Adw.PreferencesPage({ title: _('Your Frames') });
         page.add(group);
         window.set_default_size(900, 800);
         window.add(page);
+        // Use the whole width, so scroll bars are at the edge of the window.
+        const clamp = this._stack.get_ancestor(Adw.Clamp);
+        clamp?.set({ maximum_size: 10000, tightening_threshold: 10000 });
 
         // Keep these buttons in the corner, on top of the window's content.
         const overlay = new Gtk.Overlay();
@@ -205,7 +218,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             margin_bottom: 12,
         });
         header.append(new Gtk.Label({
-            label: _('Image Frames'),
+            label: _('Your Frames'),
             css_classes: ['title-1'],
         }));
         header.append(new Gtk.Label({
@@ -225,7 +238,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         });
         box.append(header);
         box.append(new Gtk.ScrolledWindow({
-            child: this._tileBox,
+            child: createColumn(this._tileBox),
             vexpand: true,
             hscrollbar_policy: Gtk.PolicyType.NEVER,
         }));
@@ -257,6 +270,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         const onDashboard = this._stack.visible_child_name === 'dashboard';
         for (const tile of this._tiles.values())
             tile.setPointer(this._window, onDashboard ? point : null);
+        this._page.setPointer(onDashboard ? null : point);
     }
 
     _showAbout() {
@@ -283,9 +297,9 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
 
     _confirmDelete() {
         const dialog = this._createDialog(
-            _('Delete image frame?'),
+            _('Delete this frame?'),
             _('The frame “%s” and all its settings will be removed.')
-                .format(this._activeProfile.name || _('Image frame')),
+                .format(this._activeProfile.name || _('Frame')),
             'remove', _('_Delete'), Adw.ResponseAppearance.DESTRUCTIVE,
             () => this._deleteActiveFrame()
         );

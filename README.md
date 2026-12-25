@@ -4,7 +4,7 @@
 
 # Picture Desktop Widget Remake
 
-**Your favourite pictures, in frames on your GNOME desktop.**
+**Your favourite pictures, GIFs and videos, in frames on your GNOME desktop.**
 
 Pick a folder, place a frame, and see a new picture whenever you like.<br />
 Add as many frames as you want, each with its own folder, size and shape.
@@ -21,8 +21,8 @@ Add as many frames as you want, each with its own folder, size and shape.
 
 **Make it yours**
 - As many frames as you like, each with its own image folder
-- Move and resize frames right on the desktop, with an optional grid to snap to
-- Shape and rounded corners for every frame
+- Move and resize frames right on the desktop, with an optional grid in five sizes to snap to
+- Shape and rounded corners for every frame, with a live preview in the settings
 - Untick the pictures in a folder that you don't want to see
 - A soft light on a frame when your pointer comes near
 - Hide a frame for a while without losing its settings
@@ -39,6 +39,14 @@ Add as many frames as you want, each with its own folder, size and shape.
 - Large photos and videos are handled in the background and don't freeze your desktop
 - GIFs and videos pause while a window covers them
 - Everything stays on your computer
+
+## New in version 42
+
+- Arrange the real frames on your desktop, with handles, a grid and a **Done** button
+- Animated GIFs and videos
+- See all pictures of a folder in the settings, and untick the ones you don't want
+- Redesigned settings with a live preview of the frame
+- Fixes the black frames on several GNOME versions
 
 ## Installation
 
@@ -61,7 +69,7 @@ Log out and back in, then turn on **Picture Desktop Widget Remake** in the Exten
 
 ## Getting started
 
-1. Open the extension's settings and select **Add image frame**.
+1. Open the extension's settings and select **Add a frame**.
 2. Select **Choose Folder** and pick a folder with pictures.
 3. Select **Move and resize on the desktop**, drag the frame into place, and press **Done**.
 
