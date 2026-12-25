@@ -4,6 +4,7 @@ import Gio from 'gi://Gio';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import Shell from 'gi://Shell';
 import Clutter from 'gi://Clutter';
+import Cairo from 'cairo';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension, gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -24,6 +25,7 @@ const MAX_SCAN_ENTRIES_PER_BATCH = 40;
 const SCAN_BATCH_DELAY_MS = 16;
 const STARTUP_PROFILE_STAGGER_MS = 150;
 const WIDGET_VISIBILITY_FADE_MS = 500;
+const POINTER_POLL_INTERVAL_MS = 16;
 const MONITOR_RATE_LIMIT_MS = 500;
 const MONITOR_DEBOUNCE_MS = 400;
 const SKIP_DOT_DIRS = true;
@@ -34,6 +36,39 @@ const DEBUG_LOGGING =
 function debugWarn(message) {
     if (DEBUG_LOGGING)
         console.warn(message);
+}
+
+function appendWidgetRimPath(cr, x, y, width, height, radius) {
+    const cornerRadius = Math.min(radius, width / 2, height / 2);
+    cr.newPath();
+    if (cornerRadius <= 0) {
+        cr.rectangle(x, y, width, height);
+        cr.closePath();
+        return;
+    }
+
+    cr.moveTo(x + cornerRadius, y);
+    cr.lineTo(x + width - cornerRadius, y);
+    cr.arc(
+        x + width - cornerRadius, y + cornerRadius,
+        cornerRadius, -Math.PI / 2, 0
+    );
+    cr.lineTo(x + width, y + height - cornerRadius);
+    cr.arc(
+        x + width - cornerRadius, y + height - cornerRadius,
+        cornerRadius, 0, Math.PI / 2
+    );
+    cr.lineTo(x + cornerRadius, y + height);
+    cr.arc(
+        x + cornerRadius, y + height - cornerRadius,
+        cornerRadius, Math.PI / 2, Math.PI
+    );
+    cr.lineTo(x, y + cornerRadius);
+    cr.arc(
+        x + cornerRadius, y + cornerRadius,
+        cornerRadius, Math.PI, 3 * Math.PI / 2
+    );
+    cr.closePath();
 }
 
 // Check the compositor preference before starting image cross-fades.
@@ -64,6 +99,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._displayImagePaths = new Map();
         this._imageProcessingJobs = new Map();
         this._reloadingProfiles = false;
+        this._pointerPollId = 0;
 
         if (this._profiles.length === 0) {
             this._profiles = [this._createDefaultProfile()];
@@ -92,6 +128,15 @@ export default class PictureDesktopWidgetExtension extends Extension {
             this._reloadProfiles,
             this
         );
+        this._pointerPollId = GLib.timeout_add(
+            GLib.PRIORITY_DEFAULT,
+            POINTER_POLL_INTERVAL_MS,
+            () => {
+                const [pointerX, pointerY] = global.get_pointer();
+                this._updateWidgetRimLights(pointerX, pointerY);
+                return GLib.SOURCE_CONTINUE;
+            }
+        );
     }
 
     // Stop asynchronous work and release resources created during enable().
@@ -119,6 +164,11 @@ export default class PictureDesktopWidgetExtension extends Extension {
         }
         this._scanJobs.clear();
         this._invalidateResizedImageCache();
+
+        if (this._pointerPollId) {
+            GLib.Source.remove(this._pointerPollId);
+            this._pointerPollId = 0;
+        }
 
         if (this.settings)
             this.settings.disconnectObject(this);
@@ -378,7 +428,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                 return parsed;
             }
         } catch (error) {
-            console.warn(`Unable to parse widget profiles: ${error}`);
+            debugWarn(`Unable to parse widget profiles: ${error}`);
         }
         return [];
     }
@@ -427,11 +477,176 @@ export default class PictureDesktopWidgetExtension extends Extension {
             layer.visible = false;
             widget.add_child(layer);
         }
+        const redOverlay = new St.DrawingArea({
+            reactive: false,
+            can_focus: false,
+        });
+        widget._redOverlay = redOverlay;
+        widget._redOverlayState = {
+            active: false,
+            inside: false,
+            x: 0,
+            y: 0,
+            targetX: 0,
+            targetY: 0,
+            initialized: false,
+            tickCallbackId: 0,
+            lastFrameTime: 0,
+        };
+        redOverlay.connect('repaint', area => {
+            const state = widget._redOverlayState;
+            const profile = this._profileById.get(widget._profileId);
+            const cr = area.get_context();
+            try {
+                const [width, height] = area.get_surface_size();
+                cr.setOperator(Cairo.Operator.CLEAR);
+                cr.paint();
+                cr.setOperator(Cairo.Operator.OVER);
+                if (!profile || width <= 0 || height <= 0)
+                    return;
+
+                const radiusPercent = Math.max(
+                    0,
+                    Number(profile.widgetCornerRadius) || 0
+                ) / 100;
+                const inset = 1;
+                const radius = radiusPercent *
+                    Math.min(width, height) / 2;
+                const frameRadius = Math.max(0, radius - inset);
+                const frameWidth = Math.max(0, width - inset * 2);
+                const frameHeight = Math.max(0, height - inset * 2);
+
+                appendWidgetRimPath(
+                    cr, inset, inset, frameWidth, frameHeight, frameRadius
+                );
+                cr.setLineWidth(3);
+                cr.setLineJoin(Cairo.LineJoin.ROUND);
+                cr.setSourceRGBA(1, 0, 0, 0.65);
+                cr.stroke();
+
+                if (!state?.active)
+                    return;
+
+                if (state.inside) {
+                    cr.arc(state.x, state.y, 4, 0, Math.PI * 2);
+                    cr.setSourceRGBA(0, 1, 0, 1);
+                    cr.fill();
+                    cr.arc(state.x, state.y, 1.5, 0, Math.PI * 2);
+                    cr.setSourceRGBA(1, 1, 1, 0.95);
+                    cr.fill();
+                }
+
+                const lightRadius = Math.hypot(width, height) * 0.55;
+                const light = new Cairo.RadialGradient(
+                    state.x, state.y, 0,
+                    state.x, state.y, lightRadius
+                );
+                light.addColorStopRGBA(0, 0, 1, 0, 1);
+                light.addColorStopRGBA(0.18, 0, 1, 0, 0.85);
+                light.addColorStopRGBA(0.42, 0, 1, 0, 0.3);
+                light.addColorStopRGBA(1, 0, 1, 0, 0);
+                appendWidgetRimPath(
+                    cr, inset, inset, frameWidth, frameHeight, frameRadius
+                );
+                cr.setLineWidth(5);
+                cr.setLineJoin(Cairo.LineJoin.ROUND);
+                cr.setSource(light);
+                cr.stroke();
+            } finally {
+                cr.$dispose();
+            }
+        });
+        widget.add_child(redOverlay);
+        this._raiseWidgetRedOverlay(widget);
         widget.visible = profile.visible !== false;
         widget.opacity = 0;
         Main.layoutManager._backgroundGroup.add_child(widget);
         this._widgetByProfileId.set(profile.id, widget);
         return widget;
+    }
+
+    _updateWidgetRimLights(pointerX, pointerY) {
+        for (const widget of this._widgetByProfileId.values()) {
+            const profile = this._profileById.get(widget._profileId);
+            const overlay = widget._redOverlay;
+            const state = widget._redOverlayState;
+            if (!profile || !overlay || !state)
+                continue;
+
+            const [x, y] = overlay.get_transformed_position();
+            const [transformedWidth, transformedHeight] =
+                overlay.get_transformed_size();
+            if (transformedWidth <= 0 || transformedHeight <= 0)
+                continue;
+
+            const inside = widget.visible && profile.visible !== false &&
+                pointerX >= x && pointerX <= x + transformedWidth &&
+                pointerY >= y && pointerY <= y + transformedHeight;
+            const localX = (pointerX - x) * overlay.width /
+                transformedWidth;
+            const localY = (pointerY - y) * overlay.height /
+                transformedHeight;
+            const active = widget.visible && profile.visible !== false;
+            const stateChanged = state.active !== active ||
+                state.inside !== inside;
+            state.targetX = localX;
+            state.targetY = localY;
+            state.active = active;
+            state.inside = inside;
+
+            if (!state.initialized) {
+                state.x = localX;
+                state.y = localY;
+                state.initialized = true;
+            }
+
+            if (stateChanged)
+                overlay.queue_repaint();
+
+            if (active && !state.tickCallbackId &&
+                (Math.abs(state.targetX - state.x) >= 0.1 ||
+                 Math.abs(state.targetY - state.y) >= 0.1)) {
+                state.tickCallbackId = overlay.add_tick_callback(
+                    (_actor, frameClock) => {
+                        if (!state.active) {
+                            state.tickCallbackId = 0;
+                            state.lastFrameTime = 0;
+                            return false;
+                        }
+
+                        const frameTime = frameClock.get_frame_time();
+                        const elapsed = state.lastFrameTime > 0
+                            ? Math.min(
+                                (frameTime - state.lastFrameTime) / 1000000,
+                                0.05
+                            )
+                            : 0;
+                        state.lastFrameTime = frameTime;
+                        const progress = 1 - Math.exp(-elapsed / 0.09);
+                        state.x += (state.targetX - state.x) * progress;
+                        state.y += (state.targetY - state.y) * progress;
+
+                        if (Math.abs(state.targetX - state.x) < 0.1 &&
+                            Math.abs(state.targetY - state.y) < 0.1) {
+                            state.x = state.targetX;
+                            state.y = state.targetY;
+                            state.tickCallbackId = 0;
+                            state.lastFrameTime = 0;
+                            overlay.queue_repaint();
+                            return false;
+                        }
+
+                        overlay.queue_repaint();
+                        return true;
+                    }
+                );
+            }
+        }
+    }
+
+    _raiseWidgetRedOverlay(widget) {
+        if (widget?._redOverlay?.get_parent() === widget)
+            widget.set_child_above_sibling(widget._redOverlay, null);
     }
 
     _setWidgetVisibility(widget, visible, animate = true) {
@@ -615,10 +830,14 @@ export default class PictureDesktopWidgetExtension extends Extension {
         widget.set_width(width);
         widget.set_height(height);
         widget.set_position(x, y);
+        widget._redOverlay.set_size(width, height);
+        widget._redOverlay.set_position(0, 0);
+        widget._redOverlay.queue_repaint();
         for (const layer of widget._imageLayers || []) {
             layer.set_size(width, height);
             layer.set_position(0, 0);
         }
+        this._raiseWidgetRedOverlay(widget);
     }
 
     _getWidgetRenderSize(widget, profile) {
@@ -717,6 +936,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         loadingBox.add_child(spinner);
         widget.add_child(loadingBox);
         widget._loadingBox = loadingBox;
+        this._raiseWidgetRedOverlay(widget);
     }
 
     _setLoadingPreviewOrientation(preview, width, height, orientation) {
@@ -1056,7 +1276,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                         infos = fileEnumerator.next_files_finish(result);
                     } catch (error) {
                         if (!job.cancellable.is_cancelled()) {
-                            console.warn(`Error scanning directory ${folderPath}: ${error}`);
+                            debugWarn(`Error scanning directory ${folderPath}: ${error}`);
                             job.directories = [];
                             job.cacheable = false;
                         }
@@ -1143,7 +1363,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                             this._closeImageEnumerator(enumerator);
                         } catch (error) {
                             if (!job.cancellable.is_cancelled())
-                                console.warn(`Error scanning directory ${folderPath}: ${error}`);
+                                debugWarn(`Error scanning directory ${folderPath}: ${error}`);
                         }
                         return;
                     }
@@ -1156,7 +1376,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                         readNextBatch();
                     } catch (error) {
                         if (!job.cancellable.is_cancelled()) {
-                            console.warn(`Error scanning directory ${folderPath}: ${error}`);
+                            debugWarn(`Error scanning directory ${folderPath}: ${error}`);
                             job.cacheable = false;
                             processNextDirectory();
                         }
@@ -1263,6 +1483,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
             widget.add_child(emptyStateBox);
             widget._emptyStateBox = emptyStateBox;
             widget._label = label;
+            this._raiseWidgetRedOverlay(widget);
         } else {
             const { width: renderWidth, height: renderHeight } =
                 this._getWidgetRenderSize(widget, profile);
@@ -1483,7 +1704,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
             return;
         this._imageProcessingJobs.delete(key);
         if (error && !job.cancellable.is_cancelled()) {
-            console.warn(`Unable to prepare resized image ${job.path}: ${error}`);
+            debugWarn(`Unable to prepare resized image ${job.path}: ${error}`);
             this._displayImagePaths.set(key, job.path);
             this._refreshWidgetsForImagePath(job.path);
         }

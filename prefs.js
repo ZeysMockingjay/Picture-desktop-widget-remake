@@ -1076,6 +1076,9 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
 
     // Format the extension metadata version for display in the preferences UI.
     _getExtensionVersion() {
+        const versionName = this.metadata?.['version-name'];
+        if (versionName)
+            return String(versionName);
         const version = this.metadata?.version;
         if (version !== undefined && version !== null && version !== '')
             return String(version);

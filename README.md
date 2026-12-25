@@ -1,6 +1,6 @@
 # Picture Desktop Widget Remake
 
-**Version 40**
+**Version 40.1**
 
 A GNOME Shell extension that places customizable image frames on your desktop. Each frame can use its own image folder, layout, and refresh interval.
 
