@@ -13,7 +13,7 @@ Add as many frames as you want, each with its own folder, size and shape.
 &nbsp;&nbsp;&nbsp;&nbsp;
 <a href="https://buymeacoffee.com/MaximilianRosenbaum"><img src="docs/Buy-me-a-coffee.svg" alt="Buy Me a Coffee" height="48" /></a>
 
-<img width="1022" alt="The settings window with several image frames" src="https://github.com/user-attachments/assets/1685aaba-2034-4da2-ab9c-29aabed64791" />
+<img src="docs/screenshot.png" alt="Three picture frames on an Ubuntu desktop, their edges lit up near the pointer" width="1022" />
 
 </div>
 
@@ -21,7 +21,7 @@ Add as many frames as you want, each with its own folder, size and shape.
 
 **Make it yours**
 - As many frames as you like, each with its own image folder
-- Move and resize frames right on the desktop, with an optional grid in five sizes to snap to
+- Move and resize frames right on the desktop, with a grid in five sizes to snap to, which you can turn off
 - Shape and rounded corners for every frame, with a live preview in the settings
 - Untick the pictures in a folder that you don't want to see
 - A soft light on a frame when your pointer comes near

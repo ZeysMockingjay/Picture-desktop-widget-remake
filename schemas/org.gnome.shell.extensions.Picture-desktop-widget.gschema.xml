@@ -15,7 +15,7 @@
 
     <key name="grid-size" type="i">
       <range min="0" max="1000"/>
-      <default>0</default>
+      <default>80</default>
       <summary>Size of the grid for editing frames</summary>
       <description>Approximate size of a grid cell in pixels, or 0 to turn the grid off.</description>
     </key>
