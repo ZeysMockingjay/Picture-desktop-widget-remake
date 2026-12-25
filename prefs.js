@@ -6,6 +6,7 @@ import Gdk from 'gi://Gdk';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GnomeDesktop from 'gi://GnomeDesktop?version=4.0';
 import Cairo from 'cairo';
 import Pango from 'gi://Pango';
 
@@ -681,7 +682,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
 
         this._cornerRadiusRow = this._createSliderRow(
             _('Corner Radius (%)'), 0, 100, 1, 10,
-            () => this._getActiveProfile()?.widgetCornerRadius || 20,
+            () => this._getActiveProfile()?.widgetCornerRadius ?? 20,
             value => this._setActiveProfileValue('widgetCornerRadius', value)
         );
         this._cornerRadiusRow.set_subtitle(_('Percentage of the shortest side'));
@@ -857,7 +858,8 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
 
     // Persist user-editable settings without transient image/cache state.
     _saveProfiles() {
-        const toSave = this._normalizeProfiles(this._profiles.map(profile => {
+        // Strip after normalizing: normalization fills in the transient fields.
+        const toSave = this._normalizeProfiles(this._profiles).map(profile => {
             const {
                 currentImagePath,
                 cachedFiles,
@@ -867,7 +869,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
                 ...persistentProfile
             } = profile;
             return persistentProfile;
-        }));
+        });
         const serializedProfiles = JSON.stringify(toSave);
         if (this.settings.get_string('widget-profiles') !== serializedProfiles)
             this.settings.set_string('widget-profiles', serializedProfiles);
@@ -961,7 +963,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         if (this._fadeDurationRow)
             this._fadeDurationRow.set_value(profile.fadeDuration ?? 700);
         if (this._cornerRadiusRow)
-            this._cornerRadiusRow.set_value(profile.widgetCornerRadius || 20);
+            this._cornerRadiusRow.set_value(profile.widgetCornerRadius ?? 20);
         if (this._aspectRatioRow)
             this._aspectRatioRow.set_value(profile.widgetAspectRatio || 1.0);
         if (this._imagePathRow)
@@ -1375,6 +1377,8 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
     }
 
     _cancelFrameThumbnail(tile) {
+        tile._thumbnailCancellable?.cancel();
+        tile._thumbnailCancellable = null;
         const job = tile._thumbnailScanJob;
         if (!job)
             return;
@@ -1403,6 +1407,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         tile._thumbnailImagePath = '';
         tile._thumbnailIsHidden = null;
         tile._thumbnailPicture = null;
+        tile._thumbnailPixbuf = null;
         tile._thumbnailHiddenIcon.set_visible(profile.visible === false);
         tile._thumbnailOverlay.set_child(tile._thumbnailPlaceholder);
         tile._thumbnailRim.queue_draw();
@@ -1451,7 +1456,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
                 job.folderPath,
                 firstImage,
             ]);
-            this._setFrameTileThumbnailImage(profile, tile, imagePath);
+            this._loadFrameTileImage(profile, tile, imagePath);
         };
 
         const processBatch = () => {
@@ -1545,6 +1550,82 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         );
     }
 
+    // Use GNOME's thumbnailer: it decodes in a separate process, whereas
+    // GdkPixbuf's async loaders can still block the window on large photos.
+    async _loadFrameTileImage(profile, tile, imagePath) {
+        const cancellable = new Gio.Cancellable();
+        tile._thumbnailCancellable = cancellable;
+        try {
+            const pixbuf = await this._getThumbnail(imagePath, cancellable);
+            if (cancellable.is_cancelled())
+                return;
+            tile._thumbnailPixbuf = pixbuf;
+            this._setFrameTileThumbnailImage(profile, tile, imagePath);
+        } catch (error) {
+            if (!cancellable.is_cancelled()) {
+                this._recordDeveloperError(
+                    `Unable to load frame thumbnail ${imagePath}: ${error}`
+                );
+            }
+        }
+    }
+
+    async _getThumbnail(imagePath, cancellable) {
+        const file = Gio.File.new_for_path(imagePath);
+        const uri = file.get_uri();
+        const info = await new Promise((resolve, reject) => {
+            file.query_info_async(
+                'standard::content-type,time::modified',
+                Gio.FileQueryInfoFlags.NONE,
+                GLib.PRIORITY_DEFAULT_IDLE,
+                cancellable,
+                (source, result) => {
+                    try {
+                        resolve(source.query_info_finish(result));
+                    } catch (error) {
+                        reject(error);
+                    }
+                }
+            );
+        });
+        const modified = info.get_attribute_uint64('time::modified');
+
+        this._thumbnailFactory ??= GnomeDesktop.DesktopThumbnailFactory.new(
+            GnomeDesktop.DesktopThumbnailSize.LARGE
+        );
+        const factory = this._thumbnailFactory;
+        const cachedPath = factory.lookup(uri, modified);
+        if (cachedPath)
+            return GdkPixbuf.Pixbuf.new_from_file(cachedPath);
+
+        const pixbuf = await new Promise((resolve, reject) => {
+            factory.generate_thumbnail_async(
+                uri,
+                info.get_content_type(),
+                cancellable,
+                (source, result) => {
+                    try {
+                        resolve(source.generate_thumbnail_finish(result));
+                    } catch (error) {
+                        reject(error);
+                    }
+                }
+            );
+        });
+        factory.save_thumbnail_async(
+            pixbuf, uri, modified, cancellable,
+            (source, result) => {
+                try {
+                    source.save_thumbnail_finish(result);
+                } catch (error) {
+                    // Only the shared thumbnail cache is affected.
+                    console.debug(`Unable to save thumbnail: ${error}`);
+                }
+            }
+        );
+        return pixbuf;
+    }
+
     _setFrameTileThumbnailImage(profile, tile, imagePath) {
         const isHidden = profile.visible === false;
         if (tile._thumbnailImagePath === imagePath &&
@@ -1568,7 +1649,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
                 tile._thumbnailPicture = picture;
             }
 
-            const source = GdkPixbuf.Pixbuf.new_from_file(imagePath);
+            const source = tile._thumbnailPixbuf;
             let displayPixbuf = source;
             if (isHidden) {
                 displayPixbuf = source.copy();
