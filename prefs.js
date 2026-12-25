@@ -8,9 +8,9 @@ import { ImageCache } from './lib/cache.js';
 import { getIssuesUri, showAboutWindow, SUPPORT_URI } from './lib/prefs/aboutWindow.js';
 import { FrameSettings } from './lib/prefs/frameSettings.js';
 import { createAddTile, FrameTile } from './lib/prefs/frameTile.js';
-import { createBugIcon, createHeartIcon } from './lib/prefs/glowIcons.js';
+import { createBugIcon, createHeartIcon, createInfoIcon } from './lib/prefs/glowIcons.js';
 import { lightIcons } from './lib/prefs/pointerLight.js';
-import { createLinkButton } from './lib/prefs/widgets.js';
+import { createGlowButton, openUri } from './lib/prefs/widgets.js';
 import { createProfile, loadProfiles, saveProfiles } from './lib/profiles.js';
 
 const SAVE_INTERVAL_MS = 60;
@@ -24,7 +24,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         this._settings = this.getSettings();
         this._profiles = loadProfiles(this._settings);
         this._activeId = this._settings.get_string('active-profile-id');
-        this._imageCache = new ImageCache(`${this.path}/lib/scaleImage.js`);
+        this._imageCache = new ImageCache(`${this.path}/lib/scaleImage.js`, 3);
         this._tiles = new Map();
         this._about = null;
         this._saveId = 0;
@@ -46,21 +46,13 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             onBack: () => {
                 this._stack.visible_child_name = 'dashboard';
             },
-            onRename: () => this._askForName(),
             onDelete: () => this._confirmDelete(),
-            onSelect: id => this._selectFrame(id),
             onChange: changes => this._change(changes),
         });
         this._stack.add_named(this._page.widget, 'settings');
-        const aboutButton = new Gtk.Button({
-            icon_name: 'help-about-symbolic',
-            tooltip_text: _('About'),
-            css_classes: ['frame-round-button'],
-        });
-        aboutButton.connect('clicked', () => this._showAbout());
-
         const bug = createBugIcon();
         const heart = createHeartIcon();
+        const info = createInfoIcon();
         const cornerButtons = new Gtk.Box({
             spacing: 6,
             halign: Gtk.Align.END,
@@ -68,13 +60,11 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             margin_end: WINDOW_BUTTON_MARGIN,
             margin_bottom: WINDOW_BUTTON_MARGIN,
         });
-        cornerButtons.append(createLinkButton(
-            window, bug, _('Report a Bug'), getIssuesUri(this.metadata)
-        ));
-        cornerButtons.append(createLinkButton(
-            window, heart, _('Buy Me a Coffee'), SUPPORT_URI
-        ));
-        cornerButtons.append(aboutButton);
+        cornerButtons.append(createGlowButton(bug, _('Report a Bug'),
+            () => openUri(window, getIssuesUri(this.metadata))));
+        cornerButtons.append(createGlowButton(heart, _('Buy Me a Coffee'),
+            () => openUri(window, SUPPORT_URI)));
+        cornerButtons.append(createGlowButton(info, _('About'), () => this._showAbout()));
 
         const group = new Adw.PreferencesGroup();
         group.add(this._stack);
@@ -89,7 +79,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         window.content = overlay;
         overlay.child = content;
         overlay.add_overlay(cornerButtons);
-        lightIcons(window, [bug, heart]);
+        lightIcons(window, [bug, heart, info]);
 
         const motion = new Gtk.EventControllerMotion();
         motion.connect('motion', (_controller, x, y) => this._setPointer({ x, y }));
@@ -182,11 +172,11 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         // None before the extension was turned on for the first time.
         if (!this._activeProfile)
             return;
-        this._page.show(this._profiles, this._activeProfile);
+        this._page.show(this._activeProfile);
         this._page.setCanDelete(this._profiles.length > 1);
     }
 
-    // Frames were moved on the desktop.
+    // Frames were edited on the desktop.
     _reload() {
         const profiles = loadProfiles(this._settings);
         if (this._saveId || profiles.length === 0 ||
@@ -300,34 +290,6 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             () => this._deleteActiveFrame()
         );
         dialog.default_response = 'cancel';
-        dialog.present(this._window);
-    }
-
-    _askForName() {
-        const entry = new Adw.EntryRow({
-            title: _('Frame name'),
-            text: this._activeProfile.name,
-            activates_default: true,
-        });
-        // A list is what gives the row its large, rounded background.
-        const list = new Gtk.ListBox({
-            selection_mode: Gtk.SelectionMode.NONE,
-            width_request: 360,
-            css_classes: ['boxed-list'],
-        });
-        list.append(entry);
-        const dialog = this._createDialog(
-            _('Edit frame title'), '',
-            'save', _('_Save'), Adw.ResponseAppearance.SUGGESTED,
-            () => {
-                this._change({ name: entry.text.trim() });
-            }
-        );
-        const updateSensitivity = () =>
-            dialog.set_response_enabled('save', entry.text.trim().length > 0);
-        entry.connect('changed', updateSensitivity);
-        updateSensitivity();
-        dialog.set({ extra_child: list, default_response: 'save', focus_widget: entry });
         dialog.present(this._window);
     }
 }

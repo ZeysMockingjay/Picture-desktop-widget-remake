@@ -6,8 +6,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension, gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import { ImageCache } from './lib/cache.js';
+import { EditMode } from './lib/editMode.js';
 import { Frame } from './lib/frame.js';
-import { MoveMode } from './lib/moveMode.js';
 import { PointerWatch } from './lib/pointerWatch.js';
 import { PrefsService } from './lib/prefsService.js';
 import { createProfile, loadProfiles, saveProfiles } from './lib/profiles.js';
@@ -19,7 +19,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._frames = new Map();
         // Deleted frames that are still fading out.
         this._removedFrames = new Set();
-        this._moveMode = null;
+        this._editMode = null;
 
         if (loadProfiles(this._settings).length === 0)
             saveProfiles(this._settings, [createProfile({ name: _('Default widget') })]);
@@ -28,7 +28,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._settings.connectObject(
             'changed::widget-profiles', () => this._updateFrames(), this
         );
-        this._prefsService = new PrefsService(window => this._startMoving(window));
+        this._prefsService = new PrefsService((window, id) => this._startEditing(window, id));
         this._pointerWatch = new PointerWatch((x, y) => {
             for (const frame of this._frames.values())
                 frame.setPointer(x, y);
@@ -40,7 +40,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._pointerWatch = null;
         this._prefsService.destroy();
         this._prefsService = null;
-        this._stopMoving();
+        this._stopEditing();
         this._settings.disconnectObject(this);
         this._settings = null;
 
@@ -72,28 +72,30 @@ export default class PictureDesktopWidgetExtension extends Extension {
                 continue;
             }
             const frame = new Frame(
-                profile, this._imageCache, () => this._getReservedPaths(id)
+                profile, this._imageCache, `${this.path}/lib/playMedia.js`,
+                () => this._getReservedPaths(id)
             );
             this._frames.set(id, frame);
             Main.layoutManager._backgroundGroup.add_child(frame.actor);
         }
     }
 
-    _startMoving(prefsWindow) {
-        if (this._moveMode)
+    _startEditing(prefsWindow, selectedId) {
+        if (this._editMode)
             return;
         Main.overview.hide();
-        this._moveMode = new MoveMode([...this._frames.values()], {
-            onMoved: (moved, { x, y }) => {
-                const [id] = [...this._frames].find(([, frame]) => frame === moved) ?? [];
+        this._editMode = new EditMode([...this._frames.values()], {
+            selected: this._frames.get(selectedId),
+            settings: this._settings,
+            onChanged: (frame, changes) => {
                 saveProfiles(this._settings, loadProfiles(this._settings).map(
-                    profile => profile.id === id
-                        ? { ...profile, widgetPositionX: x, widgetPositionY: y }
+                    profile => profile.id === frame.profile.id
+                        ? { ...profile, ...changes }
                         : profile
                 ));
             },
             onDone: () => {
-                this._stopMoving();
+                this._stopEditing();
                 // It may have been closed in the meantime.
                 if (prefsWindow.get_compositor_private())
                     Main.activateWindow(prefsWindow);
@@ -101,9 +103,9 @@ export default class PictureDesktopWidgetExtension extends Extension {
         });
     }
 
-    _stopMoving() {
-        this._moveMode?.destroy();
-        this._moveMode = null;
+    _stopEditing() {
+        this._editMode?.destroy();
+        this._editMode = null;
     }
 
     _getReservedPaths(exceptId) {

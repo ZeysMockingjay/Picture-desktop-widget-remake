@@ -21,19 +21,23 @@ Add as many frames as you want, each with its own folder, size and shape.
 
 **Make it yours**
 - As many frames as you like, each with its own image folder
-- Size, position, aspect ratio and corner radius for every frame
-- A soft light on the edge of a frame when your pointer comes near
+- Move and resize frames right on the desktop, with an optional grid to snap to
+- Shape and rounded corners for every frame
+- Untick the pictures in a folder that you don't want to see
+- A soft light on a frame when your pointer comes near
 - Hide a frame for a while without losing its settings
 
 **Always something new**
 - A new random picture as often as you choose, with a smooth fade
 - The same picture never shows in two frames at once
 - Pictures you add or remove are noticed automatically
-- JPEG, PNG, GIF, BMP, WebP and SVG
+- JPEG, PNG, BMP, WebP and SVG, and animated GIFs
+- Videos such as MP4, WebM and MKV, with sound, volume, speed and what happens at the end
 
 **Light on your computer**
 - Pictures are prepared at the exact size of the frame, so they are sharp and use little memory
-- Large photos are handled in the background and don't freeze your desktop
+- Large photos and videos are handled in the background and don't freeze your desktop
+- GIFs and videos pause while a window covers them
 - Everything stays on your computer
 
 ## Installation
@@ -59,7 +63,9 @@ Log out and back in, then turn on **Picture Desktop Widget Remake** in the Exten
 
 1. Open the extension's settings and select **Add image frame**.
 2. Select **Choose Folder** and pick a folder with pictures.
-3. Adjust the size, position and shape until it fits your desktop.
+3. Select **Move and resize on the desktop**, drag the frame into place, and press **Done**.
+
+Videos are played with GStreamer. If one only shows a still picture or an error, install the codecs for it, for example `gstreamer1.0-libav` on Ubuntu.
 
 <details>
 <summary>Where are the prepared pictures stored?</summary>
