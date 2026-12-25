@@ -1,57 +1,87 @@
+<div align="center">
+
+<img src="icon.png" alt="" width="96" />
+
 # Picture Desktop Widget Remake
 
-**Version 40.1**
+**Your favourite pictures, in frames on your GNOME desktop.**
 
-A GNOME Shell extension that places customizable image frames on your desktop. Each frame can use its own image folder, layout, and refresh interval.
+Pick a folder, place a frame, and see a new picture whenever you like.<br />
+Add as many frames as you want, each with its own folder, size and shape.
 
-<p align="center">
-  <img width="1022" alt="Picture Desktop Widget Remake preferences" src="https://github.com/user-attachments/assets/1685aaba-2034-4da2-ab9c-29aabed64791" />
-</p>
+<a href="https://extensions.gnome.org/extension/10608/picture-desktop-widget-remake/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/gnome-extensions_logo.svg" /><img src="docs/gnome-extensions_logo-dark.svg" alt="Get it on GNOME Extensions" height="90" /></picture></a>
+&nbsp;&nbsp;&nbsp;&nbsp;
+<a href="https://buymeacoffee.com/MaximilianRosenbaum"><img src="docs/Buy-me-a-coffee.svg" alt="Buy Me a Coffee" height="48" /></a>
+
+<img width="1022" alt="The settings window with several image frames" src="https://github.com/user-attachments/assets/1685aaba-2034-4da2-ab9c-29aabed64791" />
+
+</div>
 
 ## Features
 
-- Create and arrange multiple independent desktop image frames.
-- Choose a separate image folder for each frame.
-- Customize frame size, aspect ratio, screen position, and corner radius.
-- Hide and show frames with a 0.5-second fade, or delete frames you no longer need.
-- Select a refresh interval and configure image-transition duration.
-- Prevent the same image file from appearing in multiple visible frames at once.
-- Stagger startup work and scan folders asynchronously to help keep GNOME Shell responsive.
-- Cache folder indexes and frame-sized image renditions for faster subsequent loads.
-- Support JPEG, PNG, GIF, BMP, WebP, and SVG images.
-- Preview image folders in the preferences dashboard.
-- View the project logo, version, maintainer details, and links in the About dialog.
+**Make it yours**
+- As many frames as you like, each with its own image folder
+- Size, position, aspect ratio and corner radius for every frame
+- A soft light on the edge of a frame when your pointer comes near
+- Hide a frame for a while without losing its settings
 
-## Requirements
+**Always something new**
+- A new random picture as often as you choose, with a smooth fade
+- The same picture never shows in two frames at once
+- Pictures you add or remove are noticed automatically
+- JPEG, PNG, GIF, BMP, WebP and SVG
 
-- GNOME Shell 46–51 (see [metadata.json](./metadata.json)).
+**Light on your computer**
+- Pictures are prepared at the exact size of the frame, so they are sharp and use little memory
+- Large photos are handled in the background and don't freeze your desktop
+- Everything stays on your computer
 
 ## Installation
 
-Install from [GNOME Extensions](https://extensions.gnome.org/extension/10608/picture-desktop-widget-remake/).
+Works with GNOME Shell 46 to 51.
 
-To install a downloaded release archive from a terminal:
+The easiest way is [GNOME Extensions](https://extensions.gnome.org/extension/10608/picture-desktop-widget-remake/): open the page and turn on the switch.
+
+<details>
+<summary>Install from a file or from source</summary>
+
+Download `picture-desktop-remake@ZeysMockingjay.Github.com.zip`, or build it yourself with `./build.sh`. Then run:
 
 ```sh
 gnome-extensions install --force picture-desktop-remake@ZeysMockingjay.Github.com.zip
 ```
 
-If the extension does not appear immediately, log out and back in, then enable **Picture Desktop Widget Remake** in GNOME Extensions.
+Log out and back in, then turn on **Picture Desktop Widget Remake** in the Extensions app.
 
-## Usage
+</details>
 
-Open the extension’s preferences to add image frames. Choose a folder and adjust each frame’s layout and refresh settings. Use **Hidden on Desktop** to fade a frame out without removing its settings.
+## Getting started
 
-Frame-sized image renditions and folder indexes are stored in the user cache directory. They can be regenerated automatically if missing.
+1. Open the extension's settings and select **Add image frame**.
+2. Select **Choose Folder** and pick a folder with pictures.
+3. Adjust the size, position and shape until it fits your desktop.
 
-## About
+<details>
+<summary>Where are the prepared pictures stored?</summary>
 
-Maintained by Maximilian Rosenbaum. Based on the original Picture Desktop Widget by GaszokS.
+In `~/.cache/picture-desktop-widget-remake-*`. They are limited to 256 MB, removed after 30 days without use, and created again when needed. You can delete them at any time.
 
-## Support
+</details>
 
-[Buy Me a Coffee](https://buymeacoffee.com/MaximilianRosenbaum)
+## Support the project
 
-## Contributing
+I build this in my free time. If you enjoy your frames, a coffee helps to keep it going.
 
-Report issues or suggest improvements in the [GitHub issue tracker](https://github.com/ZeysMockingjay/Picture-desktop-widget-remake/issues).
+<a href="https://buymeacoffee.com/MaximilianRosenbaum"><img src="docs/Buy-me-a-coffee.svg" alt="Buy Me a Coffee" height="48" /></a>
+
+Found a bug or have an idea? [Open an issue](https://github.com/ZeysMockingjay/Picture-desktop-widget-remake/issues).
+
+## Credits
+
+Maintained by Maximilian Rosenbaum. Special thanks to Elias-Leander Ahlers.
+
+Based on [Picture Desktop Widget](https://github.com/GaszokS/Picture-desktop-widget) by GaszokS.
+
+## License
+
+[GPL-2.0-or-later](LICENSE)
