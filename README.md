@@ -68,11 +68,7 @@ In `~/.cache/picture-desktop-widget-remake-*`. They are limited to 256 MB, remov
 
 </details>
 
-## Support the project
-
-I build this in my free time. If you enjoy your frames, a coffee helps to keep it going.
-
-<a href="https://buymeacoffee.com/MaximilianRosenbaum"><img src="docs/Buy-me-a-coffee.svg" alt="Buy Me a Coffee" height="48" /></a>
+## Feedback
 
 Found a bug or have an idea? [Open an issue](https://github.com/ZeysMockingjay/Picture-desktop-widget-remake/issues).
 
