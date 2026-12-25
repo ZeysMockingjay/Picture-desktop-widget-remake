@@ -7,8 +7,9 @@ import { Extension, gettext as _ } from 'resource:///org/gnome/shell/extensions/
 
 import { ImageCache } from './lib/cache.js';
 import { Frame } from './lib/frame.js';
-import { PointerService } from './lib/pointerService.js';
+import { MoveMode } from './lib/moveMode.js';
 import { PointerWatch } from './lib/pointerWatch.js';
+import { PrefsService } from './lib/prefsService.js';
 import { createProfile, loadProfiles, saveProfiles } from './lib/profiles.js';
 
 export default class PictureDesktopWidgetExtension extends Extension {
@@ -18,6 +19,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._frames = new Map();
         // Deleted frames that are still fading out.
         this._removedFrames = new Set();
+        this._moveMode = null;
 
         if (loadProfiles(this._settings).length === 0)
             saveProfiles(this._settings, [createProfile({ name: _('Default widget') })]);
@@ -26,7 +28,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._settings.connectObject(
             'changed::widget-profiles', () => this._updateFrames(), this
         );
-        this._pointerService = new PointerService();
+        this._prefsService = new PrefsService(window => this._startMoving(window));
         this._pointerWatch = new PointerWatch((x, y) => {
             for (const frame of this._frames.values())
                 frame.setPointer(x, y);
@@ -36,8 +38,9 @@ export default class PictureDesktopWidgetExtension extends Extension {
     disable() {
         this._pointerWatch.destroy();
         this._pointerWatch = null;
-        this._pointerService.destroy();
-        this._pointerService = null;
+        this._prefsService.destroy();
+        this._prefsService = null;
+        this._stopMoving();
         this._settings.disconnectObject(this);
         this._settings = null;
 
@@ -74,6 +77,33 @@ export default class PictureDesktopWidgetExtension extends Extension {
             this._frames.set(id, frame);
             Main.layoutManager._backgroundGroup.add_child(frame.actor);
         }
+    }
+
+    _startMoving(prefsWindow) {
+        if (this._moveMode)
+            return;
+        Main.overview.hide();
+        this._moveMode = new MoveMode([...this._frames.values()], {
+            onMoved: (moved, { x, y }) => {
+                const [id] = [...this._frames].find(([, frame]) => frame === moved) ?? [];
+                saveProfiles(this._settings, loadProfiles(this._settings).map(
+                    profile => profile.id === id
+                        ? { ...profile, widgetPositionX: x, widgetPositionY: y }
+                        : profile
+                ));
+            },
+            onDone: () => {
+                this._stopMoving();
+                // It may have been closed in the meantime.
+                if (prefsWindow.get_compositor_private())
+                    Main.activateWindow(prefsWindow);
+            },
+        });
+    }
+
+    _stopMoving() {
+        this._moveMode?.destroy();
+        this._moveMode = null;
     }
 
     _getReservedPaths(exceptId) {

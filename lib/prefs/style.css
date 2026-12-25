@@ -38,6 +38,15 @@
     border-radius: 50%;
 }
 
+/* Dark in both themes, so the light on the icons stands out. */
+.frame-glow-button {
+    background-color: #2b2b30;
+}
+
+.frame-glow-button:hover {
+    background-color: #3d3d44;
+}
+
 .frame-title-button {
     padding: 4px 14px;
     border-radius: 12px;
@@ -51,9 +60,33 @@
     background-color: alpha(@accent_bg_color, 0.15);
 }
 
-/* Dark in both themes, so the light on the icons stands out. */
+/* Same as above. */
 .about-badge {
     padding: 7px;
     border-radius: 9px;
     background-color: #2b2b30;
+}
+
+.desktop-preview:focus-visible {
+    outline: 2px solid alpha(@accent_bg_color, 0.6);
+    outline-offset: 2px;
+}
+
+.choice-button {
+    padding: 10px 4px;
+    border-radius: 10px;
+}
+
+.choice-button:checked {
+    color: @accent_fg_color;
+    background-color: @accent_bg_color;
+}
+
+.strip-picture {
+    border-radius: 7px;
+    background-color: alpha(@window_fg_color, 0.08);
+}
+
+.interval-label {
+    font-weight: bold;
 }
