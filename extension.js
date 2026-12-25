@@ -2,11 +2,11 @@ import St from 'gi://St';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import GdkPixbuf from 'gi://GdkPixbuf';
-import Shell from 'gi://Shell';
 import Clutter from 'gi://Clutter';
-import Cairo from 'cairo';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension, gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
+
+import { RimLight } from './rimLight.js';
 
 /**
  * Picture Desktop Widget extension
@@ -25,10 +25,19 @@ const MAX_SCAN_ENTRIES_PER_BATCH = 40;
 const SCAN_BATCH_DELAY_MS = 16;
 const STARTUP_PROFILE_STAGGER_MS = 150;
 const WIDGET_VISIBILITY_FADE_MS = 500;
-const POINTER_POLL_INTERVAL_MS = 16;
+// Rim lights smooth the movement between these samples.
+const POINTER_POLL_INTERVAL_MS = 33;
 const MONITOR_RATE_LIMIT_MS = 500;
 const MONITOR_DEBOUNCE_MS = 400;
+const MAX_MONITORED_SUBFOLDERS = 100;
 const SKIP_DOT_DIRS = true;
+// Rendition sizes are rounded up so small size changes reuse cached files.
+const RENDITION_SIZE_STEP = 64;
+const CACHE_FILE_PREFIX = 'picture-desktop-widget-remake-';
+const RENDITION_FILE_PREFIX = `${CACHE_FILE_PREFIX}rendition-`;
+const CACHE_CLEANUP_DELAY_SECONDS = 15;
+const MAX_CACHE_AGE_SECONDS = 30 * 24 * 60 * 60;
+const MAX_RENDITION_CACHE_BYTES = 256 * 1024 * 1024;
 const SUPPORTED_IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.svg'];
 const DEBUG_LOGGING =
     GLib.getenv('PICTURE_DESKTOP_WIDGET_DEBUG') === '1';
@@ -36,39 +45,6 @@ const DEBUG_LOGGING =
 function debugWarn(message) {
     if (DEBUG_LOGGING)
         console.warn(message);
-}
-
-function appendWidgetRimPath(cr, x, y, width, height, radius) {
-    const cornerRadius = Math.min(radius, width / 2, height / 2);
-    cr.newPath();
-    if (cornerRadius <= 0) {
-        cr.rectangle(x, y, width, height);
-        cr.closePath();
-        return;
-    }
-
-    cr.moveTo(x + cornerRadius, y);
-    cr.lineTo(x + width - cornerRadius, y);
-    cr.arc(
-        x + width - cornerRadius, y + cornerRadius,
-        cornerRadius, -Math.PI / 2, 0
-    );
-    cr.lineTo(x + width, y + height - cornerRadius);
-    cr.arc(
-        x + width - cornerRadius, y + height - cornerRadius,
-        cornerRadius, 0, Math.PI / 2
-    );
-    cr.lineTo(x + cornerRadius, y + height);
-    cr.arc(
-        x + cornerRadius, y + height - cornerRadius,
-        cornerRadius, Math.PI / 2, Math.PI
-    );
-    cr.lineTo(x, y + cornerRadius);
-    cr.arc(
-        x + cornerRadius, y + cornerRadius,
-        cornerRadius, Math.PI, 3 * Math.PI / 2
-    );
-    cr.closePath();
 }
 
 // Check the compositor preference before starting image cross-fades.
@@ -100,6 +76,8 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._imageProcessingJobs = new Map();
         this._reloadingProfiles = false;
         this._pointerPollId = 0;
+        this._cacheCleanupId = 0;
+        this._cacheCleanupCancellable = new Gio.Cancellable();
 
         if (this._profiles.length === 0) {
             this._profiles = [this._createDefaultProfile()];
@@ -128,15 +106,19 @@ export default class PictureDesktopWidgetExtension extends Extension {
             this._reloadProfiles,
             this
         );
+        this._scheduleCacheCleanup();
         this._pointerPollId = GLib.timeout_add(
             GLib.PRIORITY_DEFAULT,
             POINTER_POLL_INTERVAL_MS,
             () => {
-                const [pointerX, pointerY] = global.get_pointer();
-                this._updateWidgetRimLights(pointerX, pointerY);
+                this._updateRimLights();
                 return GLib.SOURCE_CONTINUE;
             }
         );
+        St.Settings.get().connectObject('notify::accent-color', () => {
+            for (const widget of this._widgetByProfileId.values())
+                widget._rimLight.actor.queue_repaint();
+        }, this);
     }
 
     // Stop asynchronous work and release resources created during enable().
@@ -164,6 +146,11 @@ export default class PictureDesktopWidgetExtension extends Extension {
         }
         this._scanJobs.clear();
         this._invalidateResizedImageCache();
+        if (this._cacheCleanupId) {
+            GLib.Source.remove(this._cacheCleanupId);
+            this._cacheCleanupId = 0;
+        }
+        this._cacheCleanupCancellable.cancel();
 
         if (this._pointerPollId) {
             GLib.Source.remove(this._pointerPollId);
@@ -172,6 +159,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
 
         if (this.settings)
             this.settings.disconnectObject(this);
+        St.Settings.get().disconnectObject(this);
 
         for (const widget of this._widgetByProfileId.values()) {
             if (widget) {
@@ -234,44 +222,57 @@ export default class PictureDesktopWidgetExtension extends Extension {
         );
     }
 
-    _installDirMonitor(profile) {
-        // Install a Gio.File monitor for `profile.imagePath` so that
-        // adding/removing files in the directory triggers an update.
-        // This is intentionally lightweight: we mark `requiresRescan` and
-        // trigger the normal refresh cycle rather than doing a full scan
-        // in the monitor callback.
+    // Watch the profile's folder, plus the subfolders found by the last scan.
+    // If the folder is missing, watch its parent so we notice it appearing.
+    _installDirMonitor(profile, subfolders = []) {
         if (!profile || !profile.imagePath)
             return;
         const configuredFolder = Gio.File.new_for_path(profile.imagePath);
-        const monitorFolder = configuredFolder.query_exists(null)
+        const folderExists = configuredFolder.query_exists(null);
+        const monitorFolder = folderExists
             ? configuredFolder
             : configuredFolder.get_parent();
-        if (!monitorFolder || !monitorFolder.query_exists(null))
-            return;
-        try {
-            // Remove existing monitor for this profile if present
+        if (!monitorFolder || !monitorFolder.query_exists(null)) {
             this._removeDirMonitor(profile.id);
+            return;
+        }
 
-            const monitor = monitorFolder.monitor_directory(Gio.FileMonitorFlags.NONE, null);
-            monitor.set_rate_limit(MONITOR_RATE_LIMIT_MS);
-            monitor.connectObject('changed', () => {
-                this._queueMonitorRefresh(profile.id);
-            }, this);
-            this._dirMonitors.set(profile.id, monitor);
-        } catch (error) {
-            debugWarn(`Failed to install monitor for ${profile.imagePath}: ${error}`);
+        const wanted = new Map([[monitorFolder.get_path(), monitorFolder]]);
+        if (folderExists) {
+            for (const folder of subfolders)
+                wanted.set(folder.get_path(), folder);
+        }
+
+        const monitors = this._dirMonitors.get(profile.id) ?? new Map();
+        this._dirMonitors.set(profile.id, monitors);
+        for (const [path, monitor] of monitors) {
+            if (!wanted.has(path)) {
+                this._disconnectAndCancelMonitor(monitor);
+                monitors.delete(path);
+            }
+        }
+        for (const [path, folder] of wanted) {
+            if (monitors.has(path))
+                continue;
+            try {
+                const monitor = folder.monitor_directory(
+                    Gio.FileMonitorFlags.NONE, null
+                );
+                monitor.set_rate_limit(MONITOR_RATE_LIMIT_MS);
+                monitor.connectObject('changed', () => {
+                    this._queueMonitorRefresh(profile.id);
+                }, this);
+                monitors.set(path, monitor);
+            } catch (error) {
+                debugWarn(`Failed to install monitor for ${path}: ${error}`);
+            }
         }
     }
 
     _removeDirMonitor(profileId) {
-        // Cancel and remove a previously installed directory monitor.
-        if (!this._dirMonitors)
-            return;
-        const monitor = this._dirMonitors.get(profileId);
-        if (monitor) {
+        for (const monitor of this._dirMonitors.get(profileId)?.values() ?? [])
             this._disconnectAndCancelMonitor(monitor);
-            this._dirMonitors.delete(profileId);
-        }
+        this._dirMonitors.delete(profileId);
         this._clearMonitorRefreshDebounce(profileId);
     }
 
@@ -408,14 +409,35 @@ export default class PictureDesktopWidgetExtension extends Extension {
             const profile = this._profileById.get(profileId);
             if (!profile)
                 return GLib.SOURCE_REMOVE;
-            this._invalidateResizedImageCache();
-            profile.requiresRescan = true;
-            this._refreshProfile(profile, false);
-            this._installDirMonitor(profile);
-            this._scheduleProfileRefresh(profile);
+            this._rescanChangedFolder(profile);
             return GLib.SOURCE_REMOVE;
         });
         this._monitorDebounceTimeoutIds.set(profileId, timeoutId);
+    }
+
+    // Update the file list after a filesystem change. A frame that already
+    // shows an image keeps it unless that image is gone once the scan ends.
+    _rescanChangedFolder(profile) {
+        this._invalidateFolderImages(profile.imagePath);
+        profile.requiresRescan = true;
+
+        const runningJob = this._scanJobs.get(profile.id);
+        if (runningJob?.folderPath === profile.imagePath) {
+            runningJob.changedDuringScan = true;
+            return;
+        }
+
+        const folderExists = !!profile.imagePath &&
+            Gio.File.new_for_path(profile.imagePath).query_exists(null);
+        if (folderExists && profile.currentImagePath &&
+            profile.cachedFolderPath === profile.imagePath) {
+            this._startImageScan(profile, profile.imagePath, true);
+            return;
+        }
+
+        this._installDirMonitor(profile);
+        this._refreshProfile(profile, false);
+        this._scheduleProfileRefresh(profile);
     }
 
     _loadProfiles() {
@@ -436,7 +458,8 @@ export default class PictureDesktopWidgetExtension extends Extension {
     // Persist profile settings while leaving transient state in memory.
     _saveProfiles(profiles = this._profiles) {
         if (!this.settings) return;
-        const toSave = this._normalizeProfiles(profiles.map(profile => {
+        // Strip after normalizing: normalization fills in the transient fields.
+        const toSave = this._normalizeProfiles(profiles).map(profile => {
             const {
                 currentImagePath,
                 cachedFiles,
@@ -446,7 +469,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                 ...persistentProfile
             } = profile;
             return persistentProfile;
-        }));
+        });
         const serializedProfiles = JSON.stringify(toSave);
         if (this.settings.get_string('widget-profiles') !== serializedProfiles)
             this.settings.set_string('widget-profiles', serializedProfiles);
@@ -477,87 +500,8 @@ export default class PictureDesktopWidgetExtension extends Extension {
             layer.visible = false;
             widget.add_child(layer);
         }
-        const redOverlay = new St.DrawingArea({
-            reactive: false,
-            can_focus: false,
-        });
-        widget._redOverlay = redOverlay;
-        widget._redOverlayState = {
-            active: false,
-            inside: false,
-            x: 0,
-            y: 0,
-            targetX: 0,
-            targetY: 0,
-            initialized: false,
-            tickCallbackId: 0,
-            lastFrameTime: 0,
-        };
-        redOverlay.connect('repaint', area => {
-            const state = widget._redOverlayState;
-            const profile = this._profileById.get(widget._profileId);
-            const cr = area.get_context();
-            try {
-                const [width, height] = area.get_surface_size();
-                cr.setOperator(Cairo.Operator.CLEAR);
-                cr.paint();
-                cr.setOperator(Cairo.Operator.OVER);
-                if (!profile || width <= 0 || height <= 0)
-                    return;
-
-                const radiusPercent = Math.max(
-                    0,
-                    Number(profile.widgetCornerRadius) || 0
-                ) / 100;
-                const inset = 1;
-                const radius = radiusPercent *
-                    Math.min(width, height) / 2;
-                const frameRadius = Math.max(0, radius - inset);
-                const frameWidth = Math.max(0, width - inset * 2);
-                const frameHeight = Math.max(0, height - inset * 2);
-
-                appendWidgetRimPath(
-                    cr, inset, inset, frameWidth, frameHeight, frameRadius
-                );
-                cr.setLineWidth(3);
-                cr.setLineJoin(Cairo.LineJoin.ROUND);
-                cr.setSourceRGBA(1, 0, 0, 0.65);
-                cr.stroke();
-
-                if (!state?.active)
-                    return;
-
-                if (state.inside) {
-                    cr.arc(state.x, state.y, 4, 0, Math.PI * 2);
-                    cr.setSourceRGBA(0, 1, 0, 1);
-                    cr.fill();
-                    cr.arc(state.x, state.y, 1.5, 0, Math.PI * 2);
-                    cr.setSourceRGBA(1, 1, 1, 0.95);
-                    cr.fill();
-                }
-
-                const lightRadius = Math.hypot(width, height) * 0.55;
-                const light = new Cairo.RadialGradient(
-                    state.x, state.y, 0,
-                    state.x, state.y, lightRadius
-                );
-                light.addColorStopRGBA(0, 0, 1, 0, 1);
-                light.addColorStopRGBA(0.18, 0, 1, 0, 0.85);
-                light.addColorStopRGBA(0.42, 0, 1, 0, 0.3);
-                light.addColorStopRGBA(1, 0, 1, 0, 0);
-                appendWidgetRimPath(
-                    cr, inset, inset, frameWidth, frameHeight, frameRadius
-                );
-                cr.setLineWidth(5);
-                cr.setLineJoin(Cairo.LineJoin.ROUND);
-                cr.setSource(light);
-                cr.stroke();
-            } finally {
-                cr.$dispose();
-            }
-        });
-        widget.add_child(redOverlay);
-        this._raiseWidgetRedOverlay(widget);
+        widget._rimLight = new RimLight();
+        widget.add_child(widget._rimLight.actor);
         widget.visible = profile.visible !== false;
         widget.opacity = 0;
         Main.layoutManager._backgroundGroup.add_child(widget);
@@ -565,88 +509,16 @@ export default class PictureDesktopWidgetExtension extends Extension {
         return widget;
     }
 
-    _updateWidgetRimLights(pointerX, pointerY) {
-        for (const widget of this._widgetByProfileId.values()) {
-            const profile = this._profileById.get(widget._profileId);
-            const overlay = widget._redOverlay;
-            const state = widget._redOverlayState;
-            if (!profile || !overlay || !state)
-                continue;
-
-            const [x, y] = overlay.get_transformed_position();
-            const [transformedWidth, transformedHeight] =
-                overlay.get_transformed_size();
-            if (transformedWidth <= 0 || transformedHeight <= 0)
-                continue;
-
-            const inside = widget.visible && profile.visible !== false &&
-                pointerX >= x && pointerX <= x + transformedWidth &&
-                pointerY >= y && pointerY <= y + transformedHeight;
-            const localX = (pointerX - x) * overlay.width /
-                transformedWidth;
-            const localY = (pointerY - y) * overlay.height /
-                transformedHeight;
-            const active = widget.visible && profile.visible !== false;
-            const stateChanged = state.active !== active ||
-                state.inside !== inside;
-            state.targetX = localX;
-            state.targetY = localY;
-            state.active = active;
-            state.inside = inside;
-
-            if (!state.initialized) {
-                state.x = localX;
-                state.y = localY;
-                state.initialized = true;
-            }
-
-            if (stateChanged)
-                overlay.queue_repaint();
-
-            if (active && !state.tickCallbackId &&
-                (Math.abs(state.targetX - state.x) >= 0.1 ||
-                 Math.abs(state.targetY - state.y) >= 0.1)) {
-                state.tickCallbackId = overlay.add_tick_callback(
-                    (_actor, frameClock) => {
-                        if (!state.active) {
-                            state.tickCallbackId = 0;
-                            state.lastFrameTime = 0;
-                            return false;
-                        }
-
-                        const frameTime = frameClock.get_frame_time();
-                        const elapsed = state.lastFrameTime > 0
-                            ? Math.min(
-                                (frameTime - state.lastFrameTime) / 1000000,
-                                0.05
-                            )
-                            : 0;
-                        state.lastFrameTime = frameTime;
-                        const progress = 1 - Math.exp(-elapsed / 0.09);
-                        state.x += (state.targetX - state.x) * progress;
-                        state.y += (state.targetY - state.y) * progress;
-
-                        if (Math.abs(state.targetX - state.x) < 0.1 &&
-                            Math.abs(state.targetY - state.y) < 0.1) {
-                            state.x = state.targetX;
-                            state.y = state.targetY;
-                            state.tickCallbackId = 0;
-                            state.lastFrameTime = 0;
-                            overlay.queue_repaint();
-                            return false;
-                        }
-
-                        overlay.queue_repaint();
-                        return true;
-                    }
-                );
-            }
-        }
+    _updateRimLights() {
+        const [pointerX, pointerY] = global.get_pointer();
+        const smooth = !isReducedMotionEnabled();
+        for (const widget of this._widgetByProfileId.values())
+            widget._rimLight.setPointer(pointerX, pointerY, smooth);
     }
 
-    _raiseWidgetRedOverlay(widget) {
-        if (widget?._redOverlay?.get_parent() === widget)
-            widget.set_child_above_sibling(widget._redOverlay, null);
+    // Keep the outline above content added to the frame later.
+    _raiseRimLight(widget) {
+        widget.set_child_above_sibling(widget._rimLight.actor, null);
     }
 
     _setWidgetVisibility(widget, visible, animate = true) {
@@ -830,14 +702,15 @@ export default class PictureDesktopWidgetExtension extends Extension {
         widget.set_width(width);
         widget.set_height(height);
         widget.set_position(x, y);
-        widget._redOverlay.set_size(width, height);
-        widget._redOverlay.set_position(0, 0);
-        widget._redOverlay.queue_repaint();
+        const radiusPercent = Math.max(0, profile.widgetCornerRadius || 0) / 100;
+        widget._rimLight.setGeometry(
+            width, height, radiusPercent * Math.min(width, height) / 2
+        );
         for (const layer of widget._imageLayers || []) {
             layer.set_size(width, height);
             layer.set_position(0, 0);
         }
-        this._raiseWidgetRedOverlay(widget);
+        this._raiseRimLight(widget);
     }
 
     _getWidgetRenderSize(widget, profile) {
@@ -858,10 +731,11 @@ export default class PictureDesktopWidgetExtension extends Extension {
         const height = Math.ceil(
             rawSize / Math.sqrt(aspectRatio) * resourceScale * overscan
         );
-        return {
-            width: Math.min(4096, width),
-            height: Math.min(4096, height),
-        };
+        const roundUp = value => Math.min(
+            4096,
+            Math.ceil(value / RENDITION_SIZE_STEP) * RENDITION_SIZE_STEP
+        );
+        return { width: roundUp(width), height: roundUp(height) };
     }
 
     _getCoverDecodeSize(width, height, sourceWidth, sourceHeight, orientation) {
@@ -888,34 +762,12 @@ export default class PictureDesktopWidgetExtension extends Extension {
             : { width: targetWidth, height: targetHeight };
     }
 
-    _showWidgetLoadingIndicator(widget, width, height, radiusPx, imagePath = '') {
+    _showWidgetLoadingIndicator(widget, width, height, radiusPx) {
         widget.set_style(`
             background-image: none;
             background-color: transparent;
             border-radius: ${radiusPx}px;
         `);
-        if (imagePath) {
-            const preview = new St.Widget();
-            preview.set_style(`
-                background-image: url("${Gio.File.new_for_path(imagePath).get_uri()}");
-                background-size: cover;
-                background-repeat: no-repeat;
-                background-position: center;
-                border-radius: ${radiusPx}px;
-            `);
-            preview.add_effect_with_name('loading-blur', new Shell.BlurEffect({
-                brightness: 0.6,
-                mode: Shell.BlurMode.ACTOR,
-                radius: 8,
-            }));
-            preview.opacity = /\.jpe?g$/i.test(imagePath) ? 0 : 255;
-            widget.add_child(preview);
-            widget._loadingPreview = preview;
-            widget._loadingPreviewPath = imagePath;
-            widget._loadingPreviewWidth = width;
-            widget._loadingPreviewHeight = height;
-            this._setLoadingPreviewOrientation(preview, width, height, 1);
-        }
         const loadingBox = new St.Widget({
             x_expand: true,
             y_expand: true,
@@ -936,45 +788,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         loadingBox.add_child(spinner);
         widget.add_child(loadingBox);
         widget._loadingBox = loadingBox;
-        this._raiseWidgetRedOverlay(widget);
-    }
-
-    _setLoadingPreviewOrientation(preview, width, height, orientation) {
-        const rotated = orientation >= 5 && orientation <= 8;
-        const previewWidth = rotated ? height : width;
-        const previewHeight = rotated ? width : height;
-        const flipX = [2, 5, 7].includes(orientation);
-        const flipY = orientation === 4;
-        const rotation = ({
-            3: 180,
-            5: -90,
-            6: 90,
-            7: 90,
-            8: -90,
-        })[orientation] || 0;
-
-        preview.set_size(previewWidth, previewHeight);
-        preview.set_anchor_point(previewWidth / 2, previewHeight / 2);
-        preview.set_position(width / 2, height / 2);
-        preview.set_scale(flipX ? -1 : 1, flipY ? -1 : 1);
-        preview.set_rotation_angle(Clutter.RotateAxis.Z_AXIS, rotation);
-    }
-
-    _updateLoadingPreviewOrientation(path, orientation) {
-        for (const profile of this._profiles) {
-            if (profile.currentImagePath !== path)
-                continue;
-            const widget = this._widgetByProfileId.get(profile.id);
-            if (!widget || widget._loadingPreviewPath !== path)
-                continue;
-            this._setLoadingPreviewOrientation(
-                widget._loadingPreview,
-                widget._loadingPreviewWidth,
-                widget._loadingPreviewHeight,
-                orientation
-            );
-            widget._loadingPreview.opacity = 255;
-        }
+        this._raiseRimLight(widget);
     }
 
     _selectRandomImage(profile, force = false, preserveCurrent = false) {
@@ -1014,7 +828,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
             profile.cachedFolderPath !== folderPath;
         const scanJob = this._scanJobs.get(profile.id);
         const hasStaleFolderCache = scanJob?.folderPath === folderPath &&
-            scanJob.cacheLoaded &&
+            (scanJob.cacheLoaded || scanJob.background) &&
             profile.cachedFolderPath === folderPath;
         if (shouldRescan && !hasStaleFolderCache) {
             this._imageTicketByProfileId.delete(profile.id);
@@ -1116,7 +930,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         );
         return Gio.File.new_for_path(GLib.build_filenamev([
             GLib.get_user_cache_dir(),
-            `picture-desktop-widget-remake-folder-${checksum}.json`,
+            `${CACHE_FILE_PREFIX}folder-${checksum}.json`,
         ]));
     }
 
@@ -1212,7 +1026,8 @@ export default class PictureDesktopWidgetExtension extends Extension {
         );
     }
 
-    _startImageScan(profile, folderPath) {
+    // A background scan leaves the current image and file list in use meanwhile.
+    _startImageScan(profile, folderPath, background = false) {
         const previousJob = this._scanJobs.get(profile.id);
         if (previousJob?.folderPath === folderPath)
             return;
@@ -1236,6 +1051,9 @@ export default class PictureDesktopWidgetExtension extends Extension {
             cacheFile: this._getFolderScanCacheFile(folderPath),
             cacheLoaded: false,
             cacheable: true,
+            background,
+            changedDuringScan: false,
+            subfolders: [],
         };
         this._scanJobs.set(profile.id, job);
 
@@ -1254,7 +1072,10 @@ export default class PictureDesktopWidgetExtension extends Extension {
                 current.requiresRescan = false;
                 if (job.cacheable)
                     this._saveFolderScanCache(job);
+                this._installDirMonitor(current, job.subfolders);
                 this._selectRandomImage(current, false, true);
+                if (job.changedDuringScan)
+                    this._queueMonitorRefresh(current.id);
             }
         };
 
@@ -1308,6 +1129,9 @@ export default class PictureDesktopWidgetExtension extends Extension {
                                 relativeBase: relative,
                                 depth: job.directoryDepth + 1,
                             });
+                            if (job.directoryDepth + 1 < MAX_SCAN_DEPTH &&
+                                job.subfolders.length < MAX_MONITORED_SUBFOLDERS)
+                                job.subfolders.push(childFile);
                         } else if (SUPPORTED_IMAGE_EXTENSIONS.some(
                             ext => childName.toLowerCase().endsWith(ext)
                         )) {
@@ -1390,7 +1214,8 @@ export default class PictureDesktopWidgetExtension extends Extension {
             processNextDirectory();
             return GLib.SOURCE_REMOVE;
         });
-        this._loadFolderScanCache(job, isCurrentJob);
+        if (!background)
+            this._loadFolderScanCache(job, isCurrentJob);
     }
 
     _updateWidgetAppearance(widget, profile) {
@@ -1415,12 +1240,6 @@ export default class PictureDesktopWidgetExtension extends Extension {
             widget._loadingBox.destroy();
             widget._loadingBox = null;
         }
-        if (widget._loadingPreview) {
-            widget._loadingPreview.destroy();
-            widget._loadingPreview = null;
-            widget._loadingPreviewPath = '';
-        }
-
         if (profile.visible === false) {
             this._setWidgetVisibility(widget, false);
             return;
@@ -1483,7 +1302,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
             widget.add_child(emptyStateBox);
             widget._emptyStateBox = emptyStateBox;
             widget._label = label;
-            this._raiseWidgetRedOverlay(widget);
+            this._raiseRimLight(widget);
         } else {
             const { width: renderWidth, height: renderHeight } =
                 this._getWidgetRenderSize(widget, profile);
@@ -1498,8 +1317,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                         widget,
                         width,
                         height,
-                        radiusPx,
-                        profile.currentImagePath
+                        radiusPx
                     );
                 }
                 return;
@@ -1717,6 +1535,29 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._displayImagePaths.clear();
     }
 
+    // Forget renditions of images in one folder, whose files may have changed.
+    _invalidateFolderImages(folderPath) {
+        if (!folderPath)
+            return;
+        const prefix = `${GLib.canonicalize_filename(folderPath, null)}/`;
+        for (const key of this._displayImagePaths.keys()) {
+            if (key.startsWith(prefix))
+                this._displayImagePaths.delete(key);
+        }
+
+        const interruptedPaths = new Set();
+        for (const [key, job] of this._imageProcessingJobs) {
+            if (!key.startsWith(prefix))
+                continue;
+            job.cancellable.cancel();
+            this._imageProcessingJobs.delete(key);
+            interruptedPaths.add(job.path);
+        }
+        // Restart interrupted work, or those frames would stay on the spinner.
+        for (const path of interruptedPaths)
+            this._refreshWidgetsForImagePath(path);
+    }
+
     _refreshWidgetsForImagePath(path) {
         for (const profile of this._profiles) {
             if (profile.currentImagePath !== path)
@@ -1724,6 +1565,123 @@ export default class PictureDesktopWidgetExtension extends Extension {
             const widget = this._widgetByProfileId.get(profile.id);
             if (widget)
                 this._updateWidgetAppearance(widget, profile);
+        }
+    }
+
+    // Refresh the timestamp so cleanup removes the least recently used first.
+    _markCacheFileUsed(cacheFile) {
+        try {
+            cacheFile.set_attribute_uint64(
+                'time::modified',
+                Math.floor(Date.now() / 1000),
+                Gio.FileQueryInfoFlags.NONE,
+                null
+            );
+        } catch (error) {
+            debugWarn(`Unable to update cache file time: ${error}`);
+        }
+    }
+
+    _scheduleCacheCleanup() {
+        if (this._cacheCleanupId)
+            return;
+        this._cacheCleanupId = GLib.timeout_add_seconds(
+            GLib.PRIORITY_LOW,
+            CACHE_CLEANUP_DELAY_SECONDS,
+            () => {
+                this._cacheCleanupId = 0;
+                this._listCacheFiles(files => this._pruneCacheFiles(files));
+                return GLib.SOURCE_REMOVE;
+            }
+        );
+    }
+
+    // Collect this extension's own cache files without blocking the shell.
+    _listCacheFiles(onComplete) {
+        const cancellable = this._cacheCleanupCancellable;
+        const files = [];
+        const reportError = error => {
+            if (!cancellable.is_cancelled())
+                debugWarn(`Unable to list cache files: ${error}`);
+        };
+        const readBatch = enumerator => enumerator.next_files_async(
+            MAX_SCAN_ENTRIES_PER_BATCH,
+            GLib.PRIORITY_LOW,
+            cancellable,
+            (source, result) => {
+                let infos;
+                try {
+                    infos = source.next_files_finish(result);
+                } catch (error) {
+                    reportError(error);
+                    this._closeImageEnumerator(source);
+                    return;
+                }
+                if (infos.length === 0) {
+                    this._closeImageEnumerator(source);
+                    if (!cancellable.is_cancelled())
+                        onComplete(files);
+                    return;
+                }
+                for (const info of infos) {
+                    const name = info.get_name();
+                    if (!name.startsWith(CACHE_FILE_PREFIX) ||
+                        info.get_file_type() !== Gio.FileType.REGULAR)
+                        continue;
+                    files.push({
+                        file: source.get_child(info),
+                        isRendition: name.startsWith(RENDITION_FILE_PREFIX),
+                        size: info.get_size(),
+                        modified: info.get_attribute_uint64('time::modified'),
+                    });
+                }
+                readBatch(source);
+            }
+        );
+
+        Gio.File.new_for_path(GLib.get_user_cache_dir()).enumerate_children_async(
+            'standard::name,standard::type,standard::size,time::modified',
+            Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
+            GLib.PRIORITY_LOW,
+            cancellable,
+            (folder, result) => {
+                try {
+                    readBatch(folder.enumerate_children_finish(result));
+                } catch (error) {
+                    reportError(error);
+                }
+            }
+        );
+    }
+
+    // Delete expired files, then the least recently used renditions over the cap.
+    _pruneCacheFiles(files) {
+        const displayedPaths = new Set();
+        for (const widget of this._widgetByProfileId.values())
+            displayedPaths.add(widget._displayedImagePath);
+
+        const oldestAllowed = Date.now() / 1000 - MAX_CACHE_AGE_SECONDS;
+        const removedPaths = new Set();
+        let renditionBytes = 0;
+        files.sort((a, b) => b.modified - a.modified);
+        for (const { file, isRendition, size, modified } of files) {
+            if (isRendition)
+                renditionBytes += size;
+            const path = file.get_path();
+            const overLimit = isRendition &&
+                renditionBytes > MAX_RENDITION_CACHE_BYTES;
+            if (displayedPaths.has(path) ||
+                (modified >= oldestAllowed && !overLimit))
+                continue;
+            if (isRendition)
+                renditionBytes -= size;
+            removedPaths.add(path);
+            this._discardImageCacheFile(file);
+        }
+
+        for (const [key, path] of this._displayImagePaths) {
+            if (removedPaths.has(path))
+                this._displayImagePaths.delete(key);
         }
     }
 
@@ -1838,6 +1796,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                                         );
                                         this._finishImageProcessing(jobKey, job);
                                         this._refreshWidgetsForImagePath(path);
+                                        this._scheduleCacheCleanup();
                                     } catch (error) {
                                         this._discardImageCacheFile(cacheFile);
                                         this._finishImageProcessing(
@@ -1900,7 +1859,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                     );
                     cacheFile = Gio.File.new_for_path(GLib.build_filenamev([
                         GLib.get_user_cache_dir(),
-                        `picture-desktop-widget-remake-rendition-${cacheName}.png`,
+                        `${RENDITION_FILE_PREFIX}${cacheName}.png`,
                     ]));
                 } catch (error) {
                     this._finishImageProcessing(jobKey, job, error);
@@ -1915,6 +1874,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
                             null
                         );
                         if (cacheInfo.get_size() > 0) {
+                            this._markCacheFileUsed(cacheFile);
                             this._displayImagePaths.set(
                                 jobKey,
                                 cacheFile.get_path()
@@ -1959,84 +1919,6 @@ export default class PictureDesktopWidgetExtension extends Extension {
                             return;
                         }
 
-                        if (/\.jpe?g$/i.test(path)) {
-                            sourceFile.read_async(
-                                GLib.PRIORITY_HIGH,
-                                job.cancellable,
-                                (file, readResult) => {
-                                    let inputStream;
-                                    try {
-                                        inputStream = file.read_finish(readResult);
-                                    } catch (error) {
-                                        if (!job.cancellable.is_cancelled()) {
-                                            debugWarn(
-                                                `Unable to read JPEG orientation header for ${path}: ${error}`
-                                            );
-                                        }
-                                        return;
-                                    }
-                                    if (this._imageProcessingJobs.get(jobKey) !== job) {
-                                        inputStream.close_async(
-                                            GLib.PRIORITY_LOW,
-                                            null,
-                                            (fileStream, closeResult) => {
-                                                try {
-                                                    fileStream.close_finish(
-                                                        closeResult
-                                                    );
-                                                } catch (error) {
-                                                    debugWarn(
-                                                        `Unable to close JPEG orientation stream for ${path}: ${error}`
-                                                    );
-                                                }
-                                            }
-                                        );
-                                        return;
-                                    }
-
-                                    inputStream.read_bytes_async(
-                                        256 * 1024,
-                                        GLib.PRIORITY_HIGH,
-                                        job.cancellable,
-                                        (stream, bytesResult) => {
-                                            try {
-                                                const header =
-                                                    stream.read_bytes_finish(bytesResult);
-                                                this._updateLoadingPreviewOrientation(
-                                                    path,
-                                                    this._readJpegOrientation(
-                                                        header.get_data()
-                                                    )
-                                                );
-                                            } catch (error) {
-                                                if (!job.cancellable.is_cancelled()) {
-                                                    debugWarn(
-                                                        `Unable to parse JPEG orientation header for ${path}: ${error}`
-                                                    );
-                                                }
-                                            }
-
-                                            inputStream.close_async(
-                                                GLib.PRIORITY_LOW,
-                                                null,
-                                                (fileStream, closeResult) => {
-                                                    try {
-                                                        fileStream.close_finish(
-                                                            closeResult
-                                                        );
-                                                    } catch (error) {
-                                                        debugWarn(
-                                                            `Unable to close JPEG orientation stream for ${path}: ${error}`
-                                                        );
-                                                    }
-                                                }
-                                            );
-                                        }
-                                    );
-                                }
-                            );
-                        }
-
                         sourceFile.load_contents_async(
                             job.cancellable,
                             (imageFile, loadResult) => {
@@ -2050,10 +1932,6 @@ export default class PictureDesktopWidgetExtension extends Extension {
                                         imageFile.load_contents_finish(loadResult);
                                     if (/\.jpe?g$/i.test(path))
                                         orientation = this._readJpegOrientation(contents);
-                                    this._updateLoadingPreviewOrientation(
-                                        path,
-                                        orientation
-                                    );
                                 } catch (error) {
                                     this._finishImageProcessing(
                                         jobKey,
@@ -2225,6 +2103,10 @@ export default class PictureDesktopWidgetExtension extends Extension {
                     existing.requiresRescan = true;
                 }
 
+                // Keep the existing (mutated) reference even when nothing changed,
+                // so runtime state such as the current image is never lost.
+                incoming[i] = existing;
+
                 const widget = this._widgetByProfileId.get(profile.id);
                 if (!widget) continue;
 
@@ -2248,11 +2130,6 @@ export default class PictureDesktopWidgetExtension extends Extension {
                 if (timeoutChanged) {
                     this._scheduleProfileRefresh(existing);
                 }
-
-                // Replace the incoming profile with the existing (mutated) reference
-                // so that runtime-updated fields (timeLastUpdate, currentImagePath,
-                // _statusMessage, cachedFiles, etc.) are not lost.
-                incoming[i] = existing;
             }
 
             this._profiles = incoming;
