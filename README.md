@@ -49,8 +49,9 @@ If it brings a good memory to your desktop, a coffee keeps me going. Thank you!<
 - GIFs and videos pause while a window covers them, and the light stays off
 - Everything stays on your computer
 
-## New in version 45
+## New in version 46
 
+- The buttons in the corner of the settings follow light and dark mode
 - A short welcome guide with moving pictures, which you can skip or open again from **About**
 - The heart in the settings shines when you get close
 - Choose a design for your frames. New ones are plain, like the rest of GNOME. The frames you have keep their look.

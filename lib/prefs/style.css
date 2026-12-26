@@ -39,13 +39,14 @@
     border-radius: 50%;
 }
 
-/* Dark in both themes, so the light on the icons stands out. */
+/* A little darker than the window in light mode, and a little lighter in dark mode. */
 .frame-glow-button {
-    background-color: #2b2b30;
+    color: @window_fg_color;
+    background-color: mix(@window_bg_color, @window_fg_color, 0.07);
 }
 
 .frame-glow-button:hover {
-    background-color: #3d3d44;
+    background-color: mix(@window_bg_color, @window_fg_color, 0.15);
 }
 
 .frame-title-button {
@@ -61,11 +62,11 @@
     background-color: alpha(@accent_bg_color, 0.15);
 }
 
-/* Same as above. */
 .about-badge {
     padding: 7px;
     border-radius: 9px;
-    background-color: #2b2b30;
+    color: @window_fg_color;
+    background-color: alpha(@window_fg_color, 0.08);
 }
 
 .choice-button {
@@ -135,8 +136,8 @@
     padding: 5px 12px;
     border-radius: 9999px;
     font-weight: bold;
-    color: white;
-    background-color: #2b2b30;
+    color: @window_fg_color;
+    background-color: mix(@window_bg_color, @window_fg_color, 0.07);
 }
 
 .design-card {
