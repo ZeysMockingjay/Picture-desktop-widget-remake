@@ -21,6 +21,8 @@ const NEW_FRAME_OFFSET = 40;
 const NEW_FRAME_PLACES = 10;
 // Distance of the close button from the edge of the window.
 const WINDOW_BUTTON_MARGIN = 11;
+// How far away the pointer is when the light is at the rim of an icon, in pixels.
+const CORNER_LIGHT_RANGE = 110;
 // Keeps the page above the buttons at the bottom of the window.
 const BUTTON_BAR_HEIGHT = 30;
 
@@ -105,7 +107,12 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         window.content = overlay;
         overlay.child = content;
         overlay.add_overlay(cornerButtons);
-        lightIcons(window, [bug, heart, info]);
+        const icons = [bug, heart, info];
+        // The window is large, so the light would hardly move in its corner.
+        icons.forEach(icon => {
+            icon.lightRange = CORNER_LIGHT_RANGE;
+        });
+        lightIcons(window, icons);
 
         const motion = new Gtk.EventControllerMotion();
         motion.connect('motion', (_controller, x, y) => this._setPointer({ x, y }));
