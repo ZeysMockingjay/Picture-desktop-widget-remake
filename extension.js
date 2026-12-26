@@ -9,6 +9,7 @@ import { Extension, gettext as _ } from 'resource:///org/gnome/shell/extensions/
 import { ImageCache } from './lib/cache.js';
 import { EditMode } from './lib/editMode.js';
 import { Frame } from './lib/frame.js';
+import { DESIGNS, getDesign } from './lib/highlight.js';
 import { PointerWatch } from './lib/pointerWatch.js';
 import { PrefsService } from './lib/prefsService.js';
 import { createProfile, loadProfiles, saveProfiles } from './lib/profiles.js';
@@ -23,8 +24,16 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._editMode = null;
         this._pointerWatch = null;
 
-        if (loadProfiles(this._settings).length === 0)
-            saveProfiles(this._settings, [createProfile({ name: _('Default widget') })]);
+        const isNew = loadProfiles(this._settings).length === 0;
+        if (isNew) {
+            saveProfiles(this._settings, [
+                createProfile({ ...DESIGNS[getDesign(this._settings)], name: _('Default widget') }),
+            ]);
+        } else if (!this._settings.get_boolean('welcome-shown')) {
+            // Used before there was a choice: everything stays as it was.
+            this._settings.set_string('design', 'highlight');
+            this._settings.set_boolean('welcome-shown', true);
+        }
         this._updateFrames();
 
         this._settings.connectObject(
@@ -38,6 +47,8 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._themeContext = St.ThemeContext.get_for_stage(global.stage);
         this._themeContext.connectObject('notify::scale-factor', adaptFrames, this);
         this._prefsService = new PrefsService((window, id) => this._startEditing(window, id));
+        if (isNew && !this._settings.get_boolean('welcome-shown'))
+            this._showWelcome();
     }
 
     disable() {
@@ -58,6 +69,17 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._removedFrames = null;
         this._imageCache.destroy();
         this._imageCache = null;
+    }
+
+    // The settings open the welcome guide when they are shown for the first time.
+    _showWelcome() {
+        if (Main.layoutManager._startingUp) {
+            Main.layoutManager.connectObject(
+                'startup-complete', () => this.openPreferences(), this
+            );
+        } else {
+            this.openPreferences();
+        }
     }
 
     _updateFrames() {

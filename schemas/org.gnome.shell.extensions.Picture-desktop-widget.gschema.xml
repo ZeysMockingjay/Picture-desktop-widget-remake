@@ -19,5 +19,20 @@
       <summary>Size of the grid for editing frames</summary>
       <description>Approximate size of a grid cell in pixels, or 0 to turn the grid off.</description>
     </key>
+
+    <key name="design" type="s">
+      <choices>
+        <choice value="gnome"/>
+        <choice value="highlight"/>
+      </choices>
+      <default>'gnome'</default>
+      <summary>Look of new frames</summary>
+      <description>Either only the picture, or with a line on its edge that lights up near the pointer.</description>
+    </key>
+
+    <key name="welcome-shown" type="b">
+      <default>false</default>
+      <summary>Whether the welcome guide was shown</summary>
+    </key>
   </schema>
 </schemalist>

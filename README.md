@@ -24,7 +24,7 @@ Add as many frames as you want, each with its own folder, size and shape.
 - Move and resize frames right on the desktop, with an optional grid in five sizes to snap to
 - Shape and rounded corners for every frame, with a live preview in the settings
 - Untick the pictures in a folder that you don't want to see
-- A soft highlight on the edge of each frame. It lights up near your pointer, with a round glow on the picture. You choose its style, thickness and strength, and can turn the light and the glow off.
+- Two designs to choose from: only your picture, like in the rest of GNOME, or with a highlight. Its fine line lights up near your pointer, with a round glow on the picture. You can change each part of it for every frame.
 - Hide a frame for a while without losing its settings
 
 **Always something new**
@@ -41,6 +41,11 @@ Add as many frames as you want, each with its own folder, size and shape.
 - Large photos and videos are handled in the background and don't freeze your desktop
 - GIFs and videos pause while a window covers them, and the light stays off
 - Everything stays on your computer
+
+## New in version 45
+
+- A short welcome guide with moving pictures, which you can skip or open again from **About**
+- Choose a design for your frames. New ones are plain, like the rest of GNOME. The frames you have keep their look.
 
 ## New in version 44
 

@@ -5,12 +5,13 @@ import Gtk from 'gi://Gtk';
 import { ExtensionPreferences, gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import { ImageCache } from './lib/cache.js';
-import { HIGHLIGHT_KEYS } from './lib/highlight.js';
+import { DESIGNS, getDesign, HIGHLIGHT_KEYS } from './lib/highlight.js';
 import { getIssuesUri, showAboutWindow, SUPPORT_URI } from './lib/prefs/aboutWindow.js';
 import { FrameSettings } from './lib/prefs/frameSettings.js';
 import { createAddTile, FrameTile } from './lib/prefs/frameTile.js';
 import { createBugIcon, createHeartIcon, createInfoIcon } from './lib/prefs/glowIcons.js';
 import { lightIcons } from './lib/prefs/pointerLight.js';
+import { showWelcome } from './lib/prefs/welcome.js';
 import { createColumn, createGlowButtons, openUri } from './lib/prefs/widgets.js';
 import { createProfile, loadProfiles, saveProfiles } from './lib/profiles.js';
 
@@ -53,6 +54,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
                 this._stack.visible_child_name = 'dashboard';
             },
             onDelete: () => this._confirmDelete(),
+            getLook: () => DESIGNS[getDesign(this._settings)],
             onChange: changes => this._change([this._activeProfile], changes),
             onReset: defaults => this._changeWithUndo([this._activeProfile], defaults,
                 _('“%s” is back to its defaults').format(this._activeName)),
@@ -113,6 +115,16 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         this._updateTiles();
         this._updatePage();
 
+        // Once, and only when there is a window to be in front of.
+        if (!this._settings.get_boolean('welcome-shown')) {
+            window.connect('map', () => {
+                if (this._settings.get_boolean('welcome-shown'))
+                    return;
+                this._settings.set_boolean('welcome-shown', true);
+                this._showWelcome();
+            });
+        }
+
         const settingsId = this._settings.connect(
             'changed::widget-profiles', () => this._reload()
         );
@@ -162,6 +174,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         const position =
             100 + this._profiles.length % NEW_FRAME_PLACES * NEW_FRAME_OFFSET;
         const profile = createProfile({
+            ...DESIGNS[getDesign(this._settings)],
             name: `Frame ${number}`,
             widgetPositionX: position,
             widgetPositionY: position,
@@ -317,13 +330,24 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
 
     _showAbout() {
         if (!this._about) {
-            this._about = showAboutWindow(this._window, this);
+            this._about = showAboutWindow(this._window, this, () => this._showWelcome());
             this._about.connect('close-request', () => {
                 this._about = null;
                 return false;
             });
         }
         this._about.present();
+    }
+
+    _showWelcome() {
+        const frames = this._profiles;
+        const isPlain = frames.length
+            ? frames.every(({ lineStrength, highlight }) => !lineStrength && !highlight)
+            : getDesign(this._settings) === 'gnome';
+        showWelcome(this._window, isPlain ? 'gnome' : 'highlight', design => {
+            this._settings.set_string('design', design);
+            this._change(this._profiles, DESIGNS[design]);
+        });
     }
 
     _confirmDelete() {
