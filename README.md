@@ -9,9 +9,16 @@
 Pick a folder, place a frame, and see a new picture whenever you like.<br />
 Add as many frames as you want, each with its own folder, size and shape.
 
-<a href="https://extensions.gnome.org/extension/10608/picture-desktop-widget-remake/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/gnome-extensions_logo.svg" /><img src="docs/gnome-extensions_logo-dark.svg" alt="Get it on GNOME Extensions" height="90" /></picture></a>
-&nbsp;&nbsp;&nbsp;&nbsp;
+<a href="https://extensions.gnome.org/extension/10608/picture-desktop-widget-remake/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/gnome-extensions_logo.svg" /><img src="docs/gnome-extensions_logo-dark.svg" alt="Get it on GNOME Extensions" height="130" /></picture></a>
+
+<br />
+
 <a href="https://buymeacoffee.com/MaximilianRosenbaum"><img src="docs/Buy-me-a-coffee.svg" alt="Buy Me a Coffee" height="48" /></a>
+
+<sub>I build this in my free time, because I like to see my favourite pictures every day.<br />
+If it brings a good memory to your desktop, a coffee keeps me going. Thank you!</sub>
+
+<br />
 
 <img src="docs/screenshot.png" alt="Three picture frames on an Ubuntu desktop, each with a soft highlight on its edge" width="1022" />
 
@@ -45,6 +52,7 @@ Add as many frames as you want, each with its own folder, size and shape.
 ## New in version 45
 
 - A short welcome guide with moving pictures, which you can skip or open again from **About**
+- The heart in the settings shines when you get close
 - Choose a design for your frames. New ones are plain, like the rest of GNOME. The frames you have keep their look.
 
 ## New in version 44
