@@ -2,6 +2,7 @@
 // Picture Desktop Widget Remake, maintained by Maximilian Rosenbaum.
 // Based on Picture Desktop Widget by GaszokS:
 // https://github.com/GaszokS/Picture-desktop-widget
+import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { Extension, gettext as _ } from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -28,6 +29,13 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._settings.connectObject(
             'changed::widget-profiles', () => this._updateFrames(), this
         );
+        const adaptFrames = () => {
+            for (const frame of this._frames.values())
+                frame.adaptToMonitors();
+        };
+        Main.layoutManager.connectObject('monitors-changed', adaptFrames, this);
+        this._themeContext = St.ThemeContext.get_for_stage(global.stage);
+        this._themeContext.connectObject('notify::scale-factor', adaptFrames, this);
         this._prefsService = new PrefsService((window, id) => this._startEditing(window, id));
         this._pointerWatch = new PointerWatch((x, y) => {
             for (const frame of this._frames.values())
@@ -41,6 +49,9 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._prefsService.destroy();
         this._prefsService = null;
         this._stopEditing();
+        Main.layoutManager.disconnectObject(this);
+        this._themeContext.disconnectObject(this);
+        this._themeContext = null;
         this._settings.disconnectObject(this);
         this._settings = null;
 
@@ -84,6 +95,11 @@ export default class PictureDesktopWidgetExtension extends Extension {
         if (this._editMode)
             return;
         Main.overview.hide();
+        const activatePrefs = () => {
+            // It may have been closed in the meantime.
+            if (prefsWindow.get_compositor_private())
+                Main.activateWindow(prefsWindow);
+        };
         this._editMode = new EditMode([...this._frames.values()], {
             selected: this._frames.get(selectedId),
             settings: this._settings,
@@ -96,11 +112,14 @@ export default class PictureDesktopWidgetExtension extends Extension {
             },
             onDone: () => {
                 this._stopEditing();
-                // It may have been closed in the meantime.
-                if (prefsWindow.get_compositor_private())
-                    Main.activateWindow(prefsWindow);
+                activatePrefs();
             },
         });
+        // Something else, such as a menu that is open, holds on to the input.
+        if (!this._editMode.hasInput) {
+            this._stopEditing();
+            activatePrefs();
+        }
     }
 
     _stopEditing() {

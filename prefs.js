@@ -14,7 +14,9 @@ import { createColumn, createGlowButtons, openUri } from './lib/prefs/widgets.js
 import { createProfile, loadProfiles, saveProfiles } from './lib/profiles.js';
 
 const SAVE_INTERVAL_MS = 60;
+// New frames are placed a little below and beside the last one, then start over.
 const NEW_FRAME_OFFSET = 40;
+const NEW_FRAME_PLACES = 10;
 // Distance of the close button from the edge of the window.
 const WINDOW_BUTTON_MARGIN = 11;
 // Keeps the page above the buttons at the bottom of the window.
@@ -99,7 +101,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         motion.connect('leave', () => this._setPointer(null));
         window.add_controller(motion);
 
-        this._rebuildTiles();
+        this._updateTiles();
         this._updatePage();
 
         const settingsId = this._settings.connect(
@@ -144,7 +146,8 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         let number = 1;
         while (names.has(`Frame ${number}`))
             number++;
-        const position = 100 + this._profiles.length * NEW_FRAME_OFFSET;
+        const position =
+            100 + this._profiles.length % NEW_FRAME_PLACES * NEW_FRAME_OFFSET;
         const profile = createProfile({
             name: `Frame ${number}`,
             widgetPositionX: position,
@@ -152,7 +155,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         });
         this._profiles.push(profile);
         this._save();
-        this._rebuildTiles();
+        this._updateTiles();
         this._selectFrame(profile.id);
         this._stack.visible_child_name = 'settings';
     }
@@ -161,7 +164,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         const index = this._profiles.indexOf(this._activeProfile);
         this._profiles.splice(index, 1);
         this._save();
-        this._rebuildTiles();
+        this._updateTiles();
         this._selectFrame(this._profiles[Math.max(0, index - 1)].id);
         this._stack.visible_child_name = 'dashboard';
     }
@@ -196,7 +199,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             JSON.stringify(profiles) === JSON.stringify(this._profiles))
             return;
         this._profiles = profiles;
-        this._rebuildTiles();
+        this._updateTiles();
         this._updatePage();
     }
 
@@ -236,6 +239,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             max_children_per_line: 2,
             css_classes: ['frame-dashboard'],
         });
+        this._addTile(createAddTile(() => this._addFrame()));
         box.append(header);
         box.append(new Gtk.ScrolledWindow({
             child: createColumn(this._tileBox),
@@ -245,24 +249,32 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         return box;
     }
 
-    _rebuildTiles() {
-        for (const tile of this._tiles.values())
-            tile.destroy();
-        this._tiles.clear();
-        this._tileBox.remove_all();
+    _addTile(child) {
+        this._tileBox.append(new Gtk.FlowBoxChild({ child, halign: Gtk.Align.CENTER }));
+    }
 
-        const append = child => this._tileBox.append(
-            new Gtk.FlowBoxChild({ child, halign: Gtk.Align.CENTER })
-        );
-        append(createAddTile(() => this._addFrame()));
+    // One tile for every frame, with its current settings.
+    _updateTiles() {
+        for (const [id, tile] of this._tiles) {
+            if (this._profiles.some(profile => profile.id === id))
+                continue;
+            tile.destroy();
+            this._tileBox.remove(tile.button.get_parent());
+            this._tiles.delete(id);
+        }
         for (const profile of this._profiles) {
+            const { id } = profile;
+            if (this._tiles.has(id)) {
+                this._tiles.get(id).update(profile);
+                continue;
+            }
             const tile = new FrameTile(profile, this._imageCache, () => {
-                this._selectFrame(profile.id);
+                this._selectFrame(id);
                 this._stack.visible_child_name = 'settings';
             });
             tile.setSelected(profile === this._activeProfile);
-            this._tiles.set(profile.id, tile);
-            append(tile.button);
+            this._tiles.set(id, tile);
+            this._addTile(tile.button);
         }
     }
 
@@ -284,26 +296,18 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         this._about.present();
     }
 
-    // Dialogs -----------------------------------------------------------------
-
-    _createDialog(heading, body, response, label, appearance, onConfirmed) {
-        const dialog = new Adw.AlertDialog({ heading, body, close_response: 'cancel' });
-        dialog.add_response('cancel', _('_Cancel'));
-        dialog.add_response(response, label);
-        dialog.set_response_appearance(response, appearance);
-        dialog.connect(`response::${response}`, onConfirmed);
-        return dialog;
-    }
-
     _confirmDelete() {
-        const dialog = this._createDialog(
-            _('Delete this frame?'),
-            _('The frame “%s” and all its settings will be removed.')
+        const dialog = new Adw.AlertDialog({
+            heading: _('Delete this frame?'),
+            body: _('The frame “%s” and all its settings will be removed. Your pictures stay.')
                 .format(this._activeProfile.name || _('Frame')),
-            'remove', _('_Delete'), Adw.ResponseAppearance.DESTRUCTIVE,
-            () => this._deleteActiveFrame()
-        );
-        dialog.default_response = 'cancel';
+            close_response: 'cancel',
+            default_response: 'cancel',
+        });
+        dialog.add_response('cancel', _('_Cancel'));
+        dialog.add_response('delete', _('_Delete'));
+        dialog.set_response_appearance('delete', Adw.ResponseAppearance.DESTRUCTIVE);
+        dialog.connect('response::delete', () => this._deleteActiveFrame());
         dialog.present(this._window);
     }
 }

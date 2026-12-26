@@ -21,31 +21,34 @@ Add as many frames as you want, each with its own folder, size and shape.
 
 **Make it yours**
 - As many frames as you like, each with its own image folder
-- Move and resize frames right on the desktop, with a grid in five sizes to snap to, which you can turn off
+- Move and resize frames right on the desktop, with an optional grid in five sizes to snap to
 - Shape and rounded corners for every frame, with a live preview in the settings
 - Untick the pictures in a folder that you don't want to see
-- A soft light on a frame when your pointer comes near
+- A soft light on a frame when your pointer comes near, and a fine outline, both optional
 - Hide a frame for a while without losing its settings
 
 **Always something new**
 - A new random picture as often as you choose, with a smooth fade
+- Every picture has its turn before one is shown again
 - The same picture never shows in two frames at once
 - Pictures you add or remove are noticed automatically
-- JPEG, PNG, BMP, WebP and SVG, and animated GIFs
+- JPEG, PNG, WebP, BMP and SVG, and animated GIFs
+- HEIC, AVIF, JPEG XL and TIFF, if your system can open them
 - Videos such as MP4, WebM and MKV, with sound, volume, speed and what happens at the end
 
 **Light on your computer**
 - Pictures are prepared at the exact size of the frame, so they are sharp and use little memory
 - Large photos and videos are handled in the background and don't freeze your desktop
-- GIFs and videos pause while a window covers them
+- GIFs and videos pause while a window covers them, and the light stays off
 - Everything stays on your computer
 
-## New in version 42
+## New in version 44
 
-- Arrange the real frames on your desktop, with handles, a grid and a **Done** button
+- Arrange the real frames on your desktop, with handles, an optional grid and a **Done** button
 - Animated GIFs and videos
 - See all pictures of a folder in the settings, and untick the ones you don't want
 - Redesigned settings with a live preview of the frame
+- Show each picture for exactly as many seconds as you like
 - Fixes the black frames on several GNOME versions
 
 ## Installation
