@@ -13,7 +13,7 @@ Add as many frames as you want, each with its own folder, size and shape.
 &nbsp;&nbsp;&nbsp;&nbsp;
 <a href="https://buymeacoffee.com/MaximilianRosenbaum"><img src="docs/Buy-me-a-coffee.svg" alt="Buy Me a Coffee" height="48" /></a>
 
-<img src="docs/screenshot.png" alt="Three picture frames on an Ubuntu desktop, their edges lit up near the pointer" width="1022" />
+<img src="docs/screenshot.png" alt="Three picture frames on an Ubuntu desktop, each with a soft highlight on its edge" width="1022" />
 
 </div>
 
@@ -24,7 +24,7 @@ Add as many frames as you want, each with its own folder, size and shape.
 - Move and resize frames right on the desktop, with an optional grid in five sizes to snap to
 - Shape and rounded corners for every frame, with a live preview in the settings
 - Untick the pictures in a folder that you don't want to see
-- A soft light on a frame when your pointer comes near, and a fine outline, both optional
+- A soft highlight on the edge of each frame. It lights up near your pointer, with a round glow on the picture. You choose its style, thickness and strength, and can turn the light and the glow off.
 - Hide a frame for a while without losing its settings
 
 **Always something new**
@@ -48,6 +48,8 @@ Add as many frames as you want, each with its own folder, size and shape.
 - Animated GIFs and videos
 - See all pictures of a folder in the settings, and untick the ones you don't want
 - Redesigned settings with a live preview of the frame
+- A softer highlight on the edge, with a style, thickness and strength of your choice
+- A new logo
 - Show each picture for exactly as many seconds as you like
 - Fixes the black frames on several GNOME versions
 

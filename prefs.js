@@ -5,6 +5,7 @@ import Gtk from 'gi://Gtk';
 import { ExtensionPreferences, gettext as _ } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 import { ImageCache } from './lib/cache.js';
+import { HIGHLIGHT_KEYS } from './lib/highlight.js';
 import { getIssuesUri, showAboutWindow, SUPPORT_URI } from './lib/prefs/aboutWindow.js';
 import { FrameSettings } from './lib/prefs/frameSettings.js';
 import { createAddTile, FrameTile } from './lib/prefs/frameTile.js';
@@ -52,7 +53,15 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
                 this._stack.visible_child_name = 'dashboard';
             },
             onDelete: () => this._confirmDelete(),
-            onChange: changes => this._change(changes),
+            onChange: changes => this._change([this._activeProfile], changes),
+            onReset: defaults => this._changeWithUndo([this._activeProfile], defaults,
+                _('“%s” is back to its defaults').format(this._activeName)),
+            onShare: () => {
+                const source = this._activeProfile;
+                this._changeWithUndo(this._profiles,
+                    Object.fromEntries(HIGHLIGHT_KEYS.map(key => [key, source[key]])),
+                    _('All frames have the highlight of “%s” now').format(this._activeName));
+            },
         });
         this._stack.add_named(this._page.widget, 'settings');
         const bug = createBugIcon();
@@ -133,6 +142,10 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             this._profiles[0];
     }
 
+    get _activeName() {
+        return this._activeProfile.name || _('Frame');
+    }
+
     _selectFrame(id) {
         this._activeId = id;
         this._settings.set_string('active-profile-id', id);
@@ -169,12 +182,15 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         this._stack.visible_child_name = 'dashboard';
     }
 
-    _change(changes) {
-        const profile = this._activeProfile;
-        if (Object.entries(changes).every(([key, value]) => profile[key] === value))
+    _change(profiles, changes) {
+        const different = profiles.filter(profile =>
+            Object.entries(changes).some(([key, value]) => profile[key] !== value));
+        if (different.length === 0)
             return;
-        Object.assign(profile, changes);
-        this._tiles.get(profile.id).update(profile);
+        for (const profile of different) {
+            Object.assign(profile, changes);
+            this._tiles.get(profile.id).update(profile);
+        }
         this._updatePage();
         // Not on every step, but often enough for the desktop to keep up.
         this._saveId ||= GLib.timeout_add(GLib.PRIORITY_DEFAULT, SAVE_INTERVAL_MS, () => {
@@ -184,12 +200,26 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         });
     }
 
+    _changeWithUndo(profiles, changes, title) {
+        const previous = profiles.map(profile => [
+            profile.id,
+            Object.fromEntries(Object.keys(changes).map(key => [key, profile[key]])),
+        ]);
+        this._change(profiles, changes);
+        const toast = new Adw.Toast({ title, button_label: _('Undo'), use_markup: false });
+        toast.connect('button-clicked', () => {
+            for (const [id, values] of previous)
+                this._change(this._profiles.filter(profile => profile.id === id), values);
+        });
+        this._window.add_toast(toast);
+    }
+
     _updatePage() {
         // None before the extension was turned on for the first time.
         if (!this._activeProfile)
             return;
-        this._page.show(this._activeProfile);
-        this._page.setCanDelete(this._profiles.length > 1);
+        this._page.show(this._activeProfile,
+            this._profiles.filter(profile => profile !== this._activeProfile));
     }
 
     // Frames were edited on the desktop.
@@ -300,7 +330,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         const dialog = new Adw.AlertDialog({
             heading: _('Delete this frame?'),
             body: _('The frame “%s” and all its settings will be removed. Your pictures stay.')
-                .format(this._activeProfile.name || _('Frame')),
+                .format(this._activeName),
             close_response: 'cancel',
             default_response: 'cancel',
         });

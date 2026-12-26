@@ -21,6 +21,7 @@ export default class PictureDesktopWidgetExtension extends Extension {
         // Deleted frames that are still fading out.
         this._removedFrames = new Set();
         this._editMode = null;
+        this._pointerWatch = null;
 
         if (loadProfiles(this._settings).length === 0)
             saveProfiles(this._settings, [createProfile({ name: _('Default widget') })]);
@@ -37,14 +38,10 @@ export default class PictureDesktopWidgetExtension extends Extension {
         this._themeContext = St.ThemeContext.get_for_stage(global.stage);
         this._themeContext.connectObject('notify::scale-factor', adaptFrames, this);
         this._prefsService = new PrefsService((window, id) => this._startEditing(window, id));
-        this._pointerWatch = new PointerWatch((x, y) => {
-            for (const frame of this._frames.values())
-                frame.setPointer(x, y);
-        });
     }
 
     disable() {
-        this._pointerWatch.destroy();
+        this._pointerWatch?.destroy();
         this._pointerWatch = null;
         this._prefsService.destroy();
         this._prefsService = null;
@@ -88,6 +85,23 @@ export default class PictureDesktopWidgetExtension extends Extension {
             );
             this._frames.set(id, frame);
             Main.layoutManager._backgroundGroup.add_child(frame.actor);
+        }
+        this._updatePointerWatch();
+    }
+
+    // Only look for the pointer while there is a light that follows it.
+    _updatePointerWatch() {
+        const isNeeded = [...this._frames.values()].some(
+            ({ profile }) => profile.visible && profile.highlight
+        );
+        if (isNeeded) {
+            this._pointerWatch ??= new PointerWatch((x, y) => {
+                for (const frame of this._frames.values())
+                    frame.setPointer(x, y);
+            });
+        } else {
+            this._pointerWatch?.destroy();
+            this._pointerWatch = null;
         }
     }
 
