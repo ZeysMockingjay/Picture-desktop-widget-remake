@@ -9,22 +9,15 @@ import { DESIGNS, getDesign, HIGHLIGHT_KEYS } from './lib/highlight.js';
 import { getIssuesUri, showAboutWindow, SUPPORT_URI } from './lib/prefs/aboutWindow.js';
 import { FrameSettings } from './lib/prefs/frameSettings.js';
 import { createAddTile, FrameTile } from './lib/prefs/frameTile.js';
-import { createBugIcon, createHeartIcon, createInfoIcon } from './lib/prefs/glowIcons.js';
-import { lightIcons } from './lib/prefs/pointerLight.js';
 import { showWelcome } from './lib/prefs/welcome.js';
-import { createColumn, createGlowButtons, openUri } from './lib/prefs/widgets.js';
+import { createColumn, openUri } from './lib/prefs/widgets.js';
+import { addTitleButtons } from './lib/prefs/windowLayout.js';
 import { createProfile, loadProfiles, saveProfiles } from './lib/profiles.js';
 
 const SAVE_INTERVAL_MS = 60;
 // New frames are placed a little below and beside the last one, then start over.
 const NEW_FRAME_OFFSET = 40;
 const NEW_FRAME_PLACES = 10;
-// Distance of the close button from the edge of the window.
-const WINDOW_BUTTON_MARGIN = 11;
-// How far away the pointer is when the light is at the rim of an icon, in pixels.
-const CORNER_LIGHT_RANGE = 110;
-// Keeps the page above the buttons at the bottom of the window.
-const BUTTON_BAR_HEIGHT = 30;
 
 export default class PictureDesktopWidgetPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -48,7 +41,6 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             transition_type: Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
             transition_duration: 320,
             vexpand: true,
-            margin_bottom: BUTTON_BAR_HEIGHT,
         });
         this._stack.add_named(this._createDashboard(), 'dashboard');
         this._page = new FrameSettings(window, this._imageCache, {
@@ -68,29 +60,6 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
             },
         });
         this._stack.add_named(this._page.widget, 'settings');
-        const bug = createBugIcon();
-        const heart = createHeartIcon();
-        const info = createInfoIcon();
-        const cornerButtons = createGlowButtons([
-            {
-                icon: bug,
-                label: _('Suggestions / Bug reports'),
-                onClicked: () => openUri(window, getIssuesUri(this.metadata)),
-            },
-            {
-                icon: heart,
-                label: _('Support my work'),
-                onClicked: () => openUri(window, SUPPORT_URI),
-            },
-            { icon: info, label: _('About'), onClicked: () => this._showAbout() },
-        ]);
-        cornerButtons.set({
-            halign: Gtk.Align.END,
-            valign: Gtk.Align.END,
-            margin_end: WINDOW_BUTTON_MARGIN,
-            margin_bottom: WINDOW_BUTTON_MARGIN,
-        });
-
         const group = new Adw.PreferencesGroup();
         group.add(this._stack);
         const page = new Adw.PreferencesPage({ title: _('Your Frames') });
@@ -101,18 +70,11 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         const clamp = this._stack.get_ancestor(Adw.Clamp);
         clamp?.set({ maximum_size: 10000, tightening_threshold: 10000 });
 
-        // Keep these buttons in the corner, on top of the window's content.
-        const overlay = new Gtk.Overlay();
-        const { content } = window;
-        window.content = overlay;
-        overlay.child = content;
-        overlay.add_overlay(cornerButtons);
-        const icons = [bug, heart, info];
-        // The window is large, so the light would hardly move in its corner.
-        icons.forEach(icon => {
-            icon.lightRange = CORNER_LIGHT_RANGE;
+        addTitleButtons(window, {
+            report: () => openUri(window, getIssuesUri(this.metadata)),
+            support: () => openUri(window, SUPPORT_URI),
+            about: () => this._showAbout(),
         });
-        lightIcons(window, icons);
 
         const motion = new Gtk.EventControllerMotion();
         motion.connect('motion', (_controller, x, y) => this._setPointer({ x, y }));
