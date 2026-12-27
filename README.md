@@ -49,7 +49,7 @@ If it brings a good memory to your desktop, a coffee keeps me going. Thank you!<
 - GIFs and videos pause while a window covers them, and the light stays off
 - Everything stays on your computer
 
-## New in version 49
+## New in version 50
 
 - A new, calmer logo in silver and gold
 - Bug reports, support and About moved to the title bar of the settings, and follow light and dark mode
