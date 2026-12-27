@@ -49,8 +49,9 @@ If it brings a good memory to your desktop, a coffee keeps me going. Thank you!<
 - GIFs and videos pause while a window covers them, and the light stays off
 - Everything stays on your computer
 
-## New in version 48
+## New in version 49
 
+- A new, calmer logo in silver and gold
 - Bug reports, support and About moved to the title bar of the settings, and follow light and dark mode
 - A short welcome guide with moving pictures, which you can skip or open again from **About**
 - The heart in the settings shines when you get close
@@ -63,7 +64,6 @@ If it brings a good memory to your desktop, a coffee keeps me going. Thank you!<
 - See all pictures of a folder in the settings, and untick the ones you don't want
 - Redesigned settings with a live preview of the frame
 - A softer highlight on the edge, with a style, thickness and strength of your choice
-- A new logo
 - Show each picture for exactly as many seconds as you like
 - Fixes the black frames on several GNOME versions
 
