@@ -1,5 +1,5 @@
 {
-  "description": "Your favourite pictures, GIFs and videos, in frames on your desktop. Add as many frames as you like, each with its own folder, size, shape and timing, and arrange them right on the desktop with an optional grid.",
+  "description": "Your favourite pictures, GIFs and videos, in frames on your desktop.\n\n• As many frames as you like, each with its own folder, size and shape\n• Move and resize them right on the desktop, with an optional grid\n• A new picture as often as you choose\n• Plain like the rest of GNOME, or with a soft highlight that follows your pointer\n• A short guide helps you get started",
   "gettext-domain": "Picture-desktop-widget-remake",
   "name": "Picture Desktop Widget Remake",
   "settings-schema": "org.gnome.shell.extensions.Picture-desktop-widget",
