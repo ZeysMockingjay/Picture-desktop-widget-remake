@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="186" height="48" viewBox="0 0 186 48" font-family="-apple-system,'Segoe UI',Ubuntu,Cantarell,'Noto Sans',Helvetica,Arial,sans-serif">
+<rect width="186" height="48" rx="24" fill="#23272e"/>
+<path d="M22 18h15v9a6 6 0 0 1-6 6h-3a6 6 0 0 1-6-6zM37 20.5h2.5a3.5 3.5 0 0 1 0 7H37" fill="none" stroke="#f0f2f5" stroke-width="1.8" stroke-linejoin="round"/>
+<text x="54" y="29.5" font-size="15.5" font-weight="500" fill="#f0f2f5">Buy me a coffee</text>
+</svg>
