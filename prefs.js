@@ -6,12 +6,12 @@ import { ExtensionPreferences, gettext as _ } from 'resource:///org/gnome/Shell/
 
 import { ImageCache } from './lib/cache.js';
 import { DESIGNS, getDesign, HIGHLIGHT_KEYS } from './lib/highlight.js';
-import { getIssuesUri, showAboutWindow, SUPPORT_URI } from './lib/prefs/aboutWindow.js';
+import { showAboutWindow } from './lib/prefs/aboutWindow.js';
 import { FrameSettings } from './lib/prefs/frameSettings.js';
 import { createAddTile, FrameTile } from './lib/prefs/frameTile.js';
 import { showWelcome } from './lib/prefs/welcome.js';
-import { createColumn, openUri } from './lib/prefs/widgets.js';
-import { addTitleButtons } from './lib/prefs/windowLayout.js';
+import { createColumn } from './lib/prefs/widgets.js';
+import { addAboutButton } from './lib/prefs/windowLayout.js';
 import { createProfile, loadProfiles, saveProfiles } from './lib/profiles.js';
 
 const SAVE_INTERVAL_MS = 60;
@@ -70,11 +70,7 @@ export default class PictureDesktopWidgetPreferences extends ExtensionPreference
         const clamp = this._stack.get_ancestor(Adw.Clamp);
         clamp?.set({ maximum_size: 10000, tightening_threshold: 10000 });
 
-        addTitleButtons(window, {
-            report: () => openUri(window, getIssuesUri(this.metadata)),
-            support: () => openUri(window, SUPPORT_URI),
-            about: () => this._showAbout(),
-        });
+        addAboutButton(window, () => this._showAbout());
 
         const motion = new Gtk.EventControllerMotion();
         motion.connect('motion', (_controller, x, y) => this._setPointer({ x, y }));

@@ -34,13 +34,13 @@ Add as many as you like, and put them wherever you want.
 - Everything stays on your computer
 
 <details>
-<summary>New in version 50</summary>
+<summary>New in version 51</summary>
 
 - A new, calmer logo in silver and gold
 - Pictures no longer go dark for a moment after you resize a frame
-- Bug reports, support and About moved to the title bar of the settings, and follow light and dark mode
+- Bug reports and support are now buttons in **About**, so the settings are calmer
 - A short welcome guide with moving pictures, which you can skip or open again from **About**
-- The heart in the settings shines when you get close
+- The heart in **About** shines when you get close
 - Choose a design for your frames. New ones are plain, like the rest of GNOME. The frames you have keep their look.
 
 </details>

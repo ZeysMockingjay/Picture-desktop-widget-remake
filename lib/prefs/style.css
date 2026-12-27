@@ -52,6 +52,11 @@
     background-color: alpha(@accent_bg_color, 0.15);
 }
 
+.about-button {
+    padding: 10px 12px;
+    border-radius: 12px;
+}
+
 .about-badge {
     padding: 7px;
     border-radius: 9px;
